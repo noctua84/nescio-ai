@@ -3,6 +3,14 @@
 Thanks for your interest. Nescio is a configuration framework for Claude Code —
 mostly Markdown (agents, skills, memory) plus small Python glue.
 
+## Working on this repo from another harness
+
+If you are an agent working on this repository's own source under a harness
+other than Claude Code (Codex CLI, OpenCode, etc.), read `AGENTS.md` first —
+it is a standalone contributor brief for exactly that case and is not loaded
+by Claude Code. It points back here for the ground rules below rather than
+repeating them.
+
 ## Ground rules
 
 - **Portable and self-contained.** No hard dependency on a specific plugin,

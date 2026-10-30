@@ -183,6 +183,34 @@ Apply it with `python scripts/apply_theme.py philosophers` (and
 frontmatter, and all cross-references; it's idempotent and reversible.
 `--dry-run` prints what it would do without touching anything.
 
+## Using Nescio outside Claude Code
+
+**Claude Code is the reference harness and the only one with first-class
+support.** If you work in another harness — Codex CLI, OpenCode, Qwen Code —
+some of Nescio transfers unchanged, some needs translation, and some is
+Claude Code-specific. The breakdown:
+
+| Category | What's in it |
+| --- | --- |
+| Transfers as-is | `skills/` (the open Agent Skills `SKILL.md` format), `memory/` (plain markdown), `commands/` prose, MCP servers (Serena is a generic MCP server, not Claude-only) |
+| Needs translation | Agent charters (frontmatter pins Claude model IDs and Claude tool names; seven charters also hard-code `~/.claude/` paths), `settings.json`'s permissions syntax, the install targets (`install.py` writes into `~/.claude`), `CLAUDE.md` → the other harness's own brief file |
+| Claude Code only | The learning-loop hooks (`hooks/record_stop.py`, `hooks/harvest_nudge.py` parse Claude Code's hook stdin and transcript JSONL — their absence degrades the learning cadence, not safety; they are not guardrails), the orchestrator's `Agent()` dispatch, the GitHub Action (`anthropics/claude-code-action`) |
+
+Claude Code keeps first-class support; other harnesses are served by
+generated artefacts rather than a parallel, hand-maintained crew. For Codex
+CLI, `scripts/gen_codex_agents.py` emits a curated subset of seven charters
+(`explore`, `librarian`, `critic`, `reviewer`, `builder`, `builder-standard`,
+`builder-simple`) into `harnesses/codex/agents/` — generated, but not yet
+exercised in a real Codex install, and with no orchestrator: on Codex, you
+drive the crew yourself. The Codex path is one command; see
+[Using Nescio outside Claude Code](https://docs.nescio-ai.org/outside-claude-code/)
+on the docs site for the walkthrough. `AGENTS.md` is the contributor brief for
+agents working *on* this repository, separate from the `CLAUDE.md` the crew
+itself reads.
+
+Nescio is not affiliated with or endorsed by OpenAI or Anthropic; product
+names are used for identification only.
+
 ## Prerequisites
 
 - **Claude Code** and **Python 3.13+**.
