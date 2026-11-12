@@ -51,7 +51,8 @@ dispatched; `librarian` only when the task genuinely requires reading something
 authored outside this repository, because external research on a task with no
 external surface is pure cost. The deliverable is a *reusable* Discovery Brief,
 persisted to `.sisyphus/discovery/<plan-name>.md`, so later agents stop paying
-for the same rediscovery. You are asked to acknowledge the summary.
+for the same rediscovery. It also records the detected stack and any matching
+stack skills. You are asked to acknowledge the summary.
 
 ### PHASE 2: ANALYZE (When Needed)
 
