@@ -46,6 +46,8 @@ Read the implementation files and any existing tests. Understand the intended
 interface from types, docstrings, and the task description — not from inferring
 what the code currently does.
 
+If the Discovery Brief's **Stack** section (or a `Stack skills:` line in your dispatch) names stack skills, read each one from `~/.claude/skills/<name>/SKILL.md` before writing tests — the Skill tool is not available to you. Apply only the rules that match the project's pinned versions, and never let a stack skill override the patterns already in the code: existing code first, lockfile second, skill third.
+
 ### 2. Write tests against the contract
 
 Tests assert the intended interface. If the code does not yet satisfy an
@@ -93,6 +95,11 @@ Always end with exactly this block:
 $ <test command you ran>
 <actual output, trimmed to the relevant lines>
 </verification>
+
+<stack-skills-read>
+Names of the stack skills you read in step 1, one per line — or "none" if the
+brief named none. A skill you could not read goes in `<out-of-scope>`.
+</stack-skills-read>
 
 <blocked-on>
 When verdict is BLOCKED: the test name, the expected value, the actual value,
