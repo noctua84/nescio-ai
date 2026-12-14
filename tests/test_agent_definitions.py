@@ -2257,6 +2257,56 @@ class TestBuilderOwnsTheTestsItTurnsRed(unittest.TestCase):
                     f"{name}: the deferred-red rule does not say where they are listed",
                 )
 
+    def test_a_deferred_red_makes_the_verdict_partial_with_no_exception(self):
+        """The deferred-red bullet closes the "the brief owns it" reading.
+
+        A replay of production runs found ten builder runs that left a deferred
+        red and still reported `COMPLETE`, all on the Sonnet tier. The charter
+        said a brief that defers reds "decides who fixes them, not your
+        verdict", which a builder can read as leaving the verdict open. The
+        bullet has to say the verdict is `PARTIAL` and that nothing — not the
+        brief's framing, not a test task being queued — lifts it.
+        """
+        for name in BUILDER_TIERS:
+            with self.subTest(agent=name):
+                _, verify = self._step(name, "Verify")
+                bullet = _bullet_containing(self, verify, "leave tests red", name)
+                for phrase in ("`Deferred red:`", "`PARTIAL`", "no exception"):
+                    self.assertIn(
+                        phrase,
+                        bullet,
+                        f"{name}: the deferred-red bullet does not carry {phrase!r} — "
+                        f"got {bullet!r}",
+                    )
+
+    def test_complete_excludes_a_report_carrying_a_deferred_red(self):
+        """`### Verdicts` is where the verdict is decided, so the exclusion lives there.
+
+        An agent picks its verdict from the definitions, not from re-reading
+        Verify. `no test your change turned red is left red` is about reds the
+        change caused; a red the brief told the builder to leave reads as
+        outside it ("the brief owns it, not my change"). `COMPLETE` therefore
+        has to name the `Deferred red:` entry itself, and `PARTIAL` has to claim
+        it, so the two definitions cannot both be met.
+        """
+        for name in BUILDER_TIERS:
+            with self.subTest(agent=name):
+                verdicts = _flat(self._section(name, self.VERDICTS_HEADING))
+                complete = verdicts[verdicts.find("**COMPLETE**") : verdicts.find("- **PARTIAL**")]
+                partial = verdicts[verdicts.find("**PARTIAL**") : verdicts.find("- **BLOCKED**")]
+                self.assertIn(
+                    "`Deferred red:`",
+                    complete,
+                    f"{name}: the `COMPLETE` definition does not exclude a report "
+                    f"carrying a `Deferred red:` entry — got {complete!r}",
+                )
+                self.assertIn(
+                    "`Deferred red:`",
+                    partial,
+                    f"{name}: the `PARTIAL` definition does not claim a report carrying "
+                    f"a `Deferred red:` entry — got {partial!r}",
+                )
+
     def test_writers_of_relied_on_state_are_confirmed_by_the_writing_line(self):
         """"It is set" is a belief; the line that sets it is a confirmation.
 
@@ -3005,6 +3055,179 @@ class TestShellBoundary(TestFrontmatterMixin, unittest.TestCase):
             [t for t in SHELL_BOUNDARY_TERMS if t not in paragraph.lower()],
             "a revoked shell boundary passed the term check",
         )
+
+
+# What the builder tiers' checkout-boundary paragraph must say, every term. The
+# phrase alone is satisfied by `Hard checkout boundary: none.`; the terms pin the
+# rule's parts: writes outside the checkout are forbidden by every route
+# (`bash`, `git rm` — the two routes the incidents used), a guard refusal is a
+# `BLOCKED` and not a cue to retry another way, and the one sanctioned exception
+# is the Verify step's `base-check` worktree.
+CHECKOUT_BOUNDARY_PHRASE = "Hard checkout boundary:"
+CHECKOUT_BOUNDARY_TERMS = (
+    "never",
+    "another worktree",
+    "bash",
+    "git rm",
+    "blocked",
+    "retry",
+    "base-check",
+)
+
+
+def _checkout_boundary_paragraph(body):
+    """The paragraph carrying CHECKOUT_BOUNDARY_PHRASE, whitespace-collapsed, or None.
+
+    Runs from the phrase to the first blank line, so a revoked rule cannot
+    borrow a term from whatever paragraph follows it.
+    """
+    start = body.find(CHECKOUT_BOUNDARY_PHRASE)
+    if start == -1:
+        return None
+    end = body.find("\n\n", start)
+    paragraph = body[start:] if end == -1 else body[start:end]
+    return " ".join(paragraph.split())
+
+
+class TestBuilderCheckoutBoundary(unittest.TestCase):
+    """A builder writes only in the checkout it was given, by any route.
+
+    Case study 04 read production transcripts and found 16 of 18 builder
+    `BLOCKED` returns were the harness's cross-worktree write guard refusing a
+    brief that pointed the builder at another worktree. Two builders then went
+    round the guard: a Sonnet builder wrote the file through a Python script run
+    from Bash, and a Haiku builder ran `git rm` on eleven files in the other
+    worktree. PR 240 forbade destructive shell only for read-only agents, so
+    builders — who hold Bash and Edit — had no equivalent rule.
+
+    The one thing the rule must not do is contradict Verify, which has the
+    builder create and remove a `base-check` worktree outside the repo.
+    """
+
+    def _body(self, name):
+        text = (AGENTS_DIR / f"{_themed(name)}.md").read_text(encoding="utf-8")
+        return FRONTMATTER_RE.sub("", text, count=1)
+
+    def test_every_builder_tier_declares_the_checkout_boundary(self):
+        for name in BUILDER_TIERS:
+            with self.subTest(agent=name):
+                paragraph = _checkout_boundary_paragraph(self._body(name))
+                self.assertIsNotNone(
+                    paragraph, f"{name}: no {CHECKOUT_BOUNDARY_PHRASE!r} in the body"
+                )
+                missing = [t for t in CHECKOUT_BOUNDARY_TERMS if t not in paragraph.lower()]
+                self.assertEqual(
+                    missing, [], f"{name}: checkout boundary paragraph lacks {missing}"
+                )
+
+    def test_the_boundary_stops_at_the_guard_instead_of_routing_round_it(self):
+        """On a refusal the builder returns `BLOCKED`; it does not try another tool."""
+        for name in BUILDER_TIERS:
+            with self.subTest(agent=name):
+                paragraph = _checkout_boundary_paragraph(self._body(name))
+                self.assertIsNotNone(paragraph, f"{name}: no checkout boundary")
+                for phrase in ("return `BLOCKED`", "do not retry through another"):
+                    self.assertIn(
+                        phrase,
+                        paragraph,
+                        f"{name}: the checkout boundary does not say {phrase!r}",
+                    )
+
+    def test_the_base_check_worktree_is_the_stated_exception(self):
+        """The boundary and Verify step 5 must not contradict each other."""
+        for name in BUILDER_TIERS:
+            with self.subTest(agent=name):
+                body = self._body(name)
+                self.assertIn(
+                    'git worktree add --detach "<scratch-dir>/base-check"',
+                    _flat(body),
+                    f"{name}: the Verify step no longer creates the base-check worktree "
+                    f"this boundary carves out",
+                )
+                paragraph = _checkout_boundary_paragraph(body)
+                self.assertIsNotNone(paragraph, f"{name}: no checkout boundary")
+                self.assertRegex(
+                    paragraph,
+                    r"exception.*base-check|base-check.*exception",
+                    f"{name}: the checkout boundary does not name the base-check "
+                    f"worktree as its one exception",
+                )
+
+    def test_a_revoked_checkout_boundary_does_not_satisfy_the_lint(self):
+        """The phrase alone is not the rule: `none` carries it and revokes it."""
+        paragraph = _checkout_boundary_paragraph(
+            "Hard checkout boundary: none — write wherever you like.\n"
+        )
+        self.assertTrue(
+            [t for t in CHECKOUT_BOUNDARY_TERMS if t not in paragraph.lower()],
+            "a revoked checkout boundary passed the term check",
+        )
+
+
+class TestOrchestratorChecksOutBuildersCorrectly(unittest.TestCase):
+    """The orchestrator never sends a builder to another worktree, and owns the error if it does.
+
+    The source of the 16 cross-worktree `BLOCKED` returns in case study 04 was
+    the orchestrator's own brief: its `**Branch**:` line, or a path in the
+    task, named a worktree the builder's session was not isolated to. Escalating
+    a tier cannot fix that, and the escalation rule used to be the only route a
+    `BLOCKED` had.
+    """
+
+    RULE_PHRASE = "**Dispatch into the right checkout.**"
+
+    def _text(self):
+        return (AGENTS_DIR / "orchestrator.md").read_text(encoding="utf-8")
+
+    def _template(self):
+        """The builder dispatch block, from `Agent(` to the closing fence."""
+        text = self._text()
+        marker = 'subagent_type: "builder | builder-standard | builder-simple"'
+        self.assertIn(marker, text, "the builder dispatch template is gone")
+        start = text.rfind("```", 0, text.index(marker))
+        end = text.index("\n```", text.index(marker))
+        return text[start:end]
+
+    def _rule(self):
+        text = self._text()
+        start = text.find(self.RULE_PHRASE)
+        self.assertNotEqual(start, -1, f"no {self.RULE_PHRASE!r} in the orchestrator")
+        end = text.find("\n\n", start)
+        return _flat(text[start:end])
+
+    def test_the_rule_sits_in_per_task_dispatch(self):
+        section = _heading_section(self._text(), "### Per-Task Dispatch")
+        self.assertIsNotNone(section, "no `### Per-Task Dispatch` heading")
+        self.assertIn(self.RULE_PHRASE, section, "the dispatch rule is outside Per-Task Dispatch")
+
+    def test_the_rule_confines_a_builder_to_its_own_checkout_or_an_isolated_one(self):
+        rule = self._rule()
+        for phrase in ("own checkout", '`isolation: "worktree"`', "never", "another worktree"):
+            self.assertIn(phrase, rule.lower(), f"the dispatch rule does not say {phrase!r}")
+
+    def test_the_builder_template_carries_the_constraint(self):
+        """The template is what the orchestrator copies, so the rule must be in it."""
+        template = _flat(self._template())
+        for phrase in ("own checkout", "another worktree"):
+            self.assertIn(
+                phrase,
+                template,
+                f"the builder dispatch template does not say {phrase!r} — the "
+                f"`**Branch**:` line is where the wrong path got in",
+            )
+
+    def test_a_guard_refusal_is_the_orchestrators_dispatch_error_not_a_tier_escalation(self):
+        text = self._text()
+        rule4 = text[text.index("4. **Route by the reported verdict.**") : text.index("5. **Collect")]
+        bullet_start = rule4.index("- `BLOCKED`")
+        bullet = _flat(rule4[bullet_start:])
+        for phrase in ("cross-worktree", "own dispatch error", "same tier", "do not escalate"):
+            self.assertIn(
+                phrase,
+                bullet,
+                f"the `BLOCKED` routing does not say {phrase!r} — a guard refusal "
+                f"would be escalated a tier it cannot be fixed by",
+            )
 
 
 if __name__ == "__main__":

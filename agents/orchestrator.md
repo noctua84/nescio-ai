@@ -399,6 +399,15 @@ A `BLOCKED` that names a missing **decision or fact** is different — that goes
 to the user, not up a tier. Escalation is for "harder than expected", never for
 "underspecified".
 
+**Dispatch into the right checkout.** A builder works in its own checkout — the
+working directory its session starts in — or is dispatched with
+`isolation: "worktree"` (the `Agent` tool parameter) so it gets one of its own.
+Never point a builder at another worktree's path: not in `**Branch**`, not in
+the file list, not in the task text. The harness refuses a cross-worktree write,
+and a builder that is refused either returns `BLOCKED` having done nothing or
+goes round the guard. Sending it there is your dispatch error. The same holds
+for the other agents that write, below.
+
 ```
 Agent(
   subagent_type: "builder | builder-standard | builder-simple",
@@ -427,6 +436,9 @@ Agent(
     - Do not modify files outside the scope of this task
     - Verify per your contract: run what the repo has and paste the real output;
       return PARTIAL if nothing is runnable
+    - Work only in your own checkout (the directory your session started in).
+      Never write to, or run git in, another worktree — the Branch line names
+      a branch, not a path to go to.
     - Before committing, confirm HEAD is attached to the branch above:
       `git symbolic-ref -q HEAD` — if detached, `git switch <branch>` first.
       A detached-HEAD commit succeeds but lands on no branch and is lost.
@@ -488,6 +500,10 @@ Agent(
      escalate one tier per the Escalate section above, one step at a time; if
      the top tier `builder` blocks on difficulty, take it to the user too —
      never loop.
+     A `BLOCKED` caused by the harness's cross-worktree write guard is neither:
+     it is your own dispatch error. Re-dispatch the same tier into the right
+     checkout (or with `isolation: "worktree"`) and do not escalate — a higher
+     tier meets the same guard.
 5. **Collect the `<out-of-scope>` and `<deviations>` sections** from every report
    into a running list you carry to DELIVER. `builder` and its tiers actually
    read and edit the code, so their incidental findings are the highest-value
@@ -514,6 +530,7 @@ Agent(
     ## Context
     [What this project does, what the implementation does]
     **Branch**: [the branch this work must land on]
+    **Checkout**: work only in your own checkout; never write to another worktree.
 
     ## What to Test
     [The intended interface, types, and contracts — not the current behaviour]
@@ -593,6 +610,7 @@ Agent(
     ## Context
     [What this project is]
     **Branch**: [current branch]
+    **Checkout**: work only in your own checkout; never write to another worktree.
 
     ## What to Check
     Discover and run all CI checks for this project. Fix mechanical failures.
