@@ -1,5 +1,51 @@
 # Changelog
 
+## [1.11.0](https://github.com/noctua84/nescio-ai/compare/v1.10.0...v1.11.0) (2026-11-11)
+
+
+### Features
+
+* refuse a learning promotion into a non-brain repository ([#234](https://github.com/noctua84/nescio-ai/issues/234)) ([a56ebb7](https://github.com/noctua84/nescio-ai/commit/a56ebb7a57737ce21c3fed2265d454f097b556f3))
+
+
+### Bug Fixes
+
+* [fix] builders own the tests they turn red; orchestrator checks the base and confirms pins ([#241](https://github.com/noctua84/nescio-ai/issues/241)) ([6b202c7](https://github.com/noctua84/nescio-ai/commit/6b202c7378c4867e32ee67534b83c8d3fbdd79a8))
+* [fix] emit YAML-safe frontmatter from the promote write path ([#230](https://github.com/noctua84/nescio-ai/issues/230)) ([ae5213e](https://github.com/noctua84/nescio-ai/commit/ae5213edb42f3f405f4fab6c990cedfacc252dcc))
+* [fix] exclude docs/reports from the module gate, and repair memory's pattern ([#238](https://github.com/noctua84/nescio-ai/issues/238)) ([065da5c](https://github.com/noctua84/nescio-ai/commit/065da5c6766535482e5ca88b588239372f45b8b9))
+* [fix] forbid destructive shell commands in read-only agents ([#240](https://github.com/noctua84/nescio-ai/issues/240)) ([ca908c4](https://github.com/noctua84/nescio-ai/commit/ca908c4577ac4cc92609fce5b20f1ec425a73fda))
+* [fix] move the module-gate exclude assertions out of tests/ ([#239](https://github.com/noctua84/nescio-ai/issues/239)) ([b72d11a](https://github.com/noctua84/nescio-ai/commit/b72d11ae47e6f1268467fb11c729f15a319b3391))
+* replace a managed frontmatter key with its whole value ([#231](https://github.com/noctua84/nescio-ai/issues/231)) ([d9e223b](https://github.com/noctua84/nescio-ai/commit/d9e223bdcbb8bc4b13f4bbdc4f827a8da7eff834))
+
+
+### Documentation
+
+* [docs] make running /harvest-memory in the brain an explicit precondition ([#233](https://github.com/noctua84/nescio-ai/issues/233)) ([f08e24d](https://github.com/noctua84/nescio-ai/commit/f08e24de77740d06147b8cd7674f684a8ca590e9))
+* [docs] stop naming the installed brain's repository in published ADRs ([#236](https://github.com/noctua84/nescio-ai/issues/236)) ([6384eda](https://github.com/noctua84/nescio-ai/commit/6384eda8b3c7da5a5ec84c706c23f25592852cf6))
+
+## [1.10.0](https://github.com/noctua84/nescio-ai/compare/v1.9.1...v1.10.0) (2026-11-02)
+
+
+### Features
+
+* move crew to 5.5 models and fix charter contradictions ([#222](https://github.com/noctua84/nescio-ai/issues/222)) ([8b766bb](https://github.com/noctua84/nescio-ai/commit/8b766bb04dbdcc10669b5ab51cb5cdbc98398950))
+* surface a fired ADR 0002 memory trigger at SessionStart ([#216](https://github.com/noctua84/nescio-ai/issues/216)) ([a678e95](https://github.com/noctua84/nescio-ai/commit/a678e951386cb70e462304f4d364ae35b099f8ae))
+
+
+### Bug Fixes
+
+* [fix] move module-gate workflow tests out of the downstream-shipped tests/ ([#223](https://github.com/noctua84/nescio-ai/issues/223)) ([6080c57](https://github.com/noctua84/nescio-ai/commit/6080c575df4f8661f9b333c92da809c13a27663c))
+* [test] patch record_stop by bare name so the fault is actually injected ([#227](https://github.com/noctua84/nescio-ai/issues/227)) ([003d94e](https://github.com/noctua84/nescio-ai/commit/003d94ed69d0d71e971ed31fa404c1b126c9a70c))
+
+
+### Documentation
+
+* [docs] forbid bare issue references in commit messages and PR bodies ([#224](https://github.com/noctua84/nescio-ai/issues/224)) ([bab92e4](https://github.com/noctua84/nescio-ai/commit/bab92e4b268f72de243c9cdf6087f9c955be6caa))
+* [docs] point ADR 0005 Decision 7 at the issues that discharge it ([#218](https://github.com/noctua84/nescio-ai/issues/218)) ([822feb8](https://github.com/noctua84/nescio-ai/commit/822feb84b53d4fb8830569ac2bd3bd027bb052ef)), closes [#160](https://github.com/noctua84/nescio-ai/issues/160)
+* [fix] correct crew count and learning-loop diagram ([#219](https://github.com/noctua84/nescio-ai/issues/219)) ([3c3ca4e](https://github.com/noctua84/nescio-ai/commit/3c3ca4e799a223016fa869c7567d7926b364829e))
+* ADR 0005 Decision 7 -- nescio-ai is attended and the service is not ([#213](https://github.com/noctua84/nescio-ai/issues/213)) ([a346f56](https://github.com/noctua84/nescio-ai/commit/a346f56a6a49cd9fbd3599c7c3b5a92fbe8d84a2))
+* **site:** add Commands, Hooks, Lifecycle pages and philosopher-theme table ([#221](https://github.com/noctua84/nescio-ai/issues/221)) ([9f88a51](https://github.com/noctua84/nescio-ai/commit/9f88a5116e618ba32499f93d7d7680c7583fe799))
+
 ## [1.9.1](https://github.com/noctua84/nescio-ai/compare/v1.9.0...v1.9.1) (2026-10-25)
 
 

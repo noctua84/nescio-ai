@@ -2,6 +2,13 @@
 # your CI job IDs so the review runs only after CI is green — GitHub holds a
 # `needs:` job without a runner, so there is no idle-poll cost.
 #
+# Skipped: drafts, dependabot / github-actions[bot] authors, release-please
+# release PRs, and PRs labelled `skip-claude-review`. The review-learning PRs
+# the core opens need no skip rule: PRs opened with `GITHUB_TOKEN` trigger no
+# workflows, and they are authored by github-actions[bot], which is skipped.
+# Because drafts are skipped, list `ready_for_review` in your CI workflow's
+# `on.pull_request.types` so a review starts when a draft is marked ready.
+#
 # For API-key installs, replace the `secrets:` line below with:
 #   ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 claude-review:
@@ -9,14 +16,17 @@ claude-review:
   needs: [<your-ci-job-ids>]        # e.g. [lint, typecheck, test, build]
   if: >-
     github.event_name == 'pull_request' &&
+    github.event.pull_request.draft == false &&
     github.event.pull_request.user.login != 'dependabot[bot]' &&
-    !startsWith(github.event.pull_request.head.ref, 'claude/') &&
+    github.event.pull_request.user.login != 'github-actions[bot]' &&
+    !startsWith(github.event.pull_request.head.ref, 'release-please--') &&
     !contains(github.event.pull_request.labels.*.name, 'skip-claude-review')
+  # Used only by the core's `publish` and `merge-gate` jobs; Claude's own job
+  # runs read-only. Every core job must ask for a subset of this.
   permissions:
     contents: write
     pull-requests: write
     issues: write
-    id-token: write
   uses: ./.github/workflows/claude-review-core.yml
   with:
     pr_number: ${{ github.event.pull_request.number }}

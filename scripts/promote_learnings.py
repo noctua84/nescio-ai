@@ -8,7 +8,9 @@ adopt flow. Given a JSON manifest of nominations (see below), for each one it:
      inference;
   2. dedups by a content hash against `memory/learning-log.md` — of the note
      body on the `body` shape, of each learning unit on the `units` shape (a
-     nomination already promoted is skipped);
+     nomination already promoted is skipped — except a `body` nomination for
+     the same note whose declared ``frontmatter`` differs from what the note
+     holds, so a corroboration bump with an unchanged body still lands);
   3. resolves contradictions when the target note already exists — the incoming
      source overwrites only if it is strictly higher priority, or equal priority
      AND a newer date (user override > empirical > agent inference);
@@ -44,7 +46,7 @@ is shared with `commands/harvest-memory.md` and `memory/CONVENTIONS.md`:
 
     {
       "scope":       "repo/<name>" | "projects/<name>" | "context" | "feedback"
-                     | "people" | "glossary",   # mirrors the top-level memory/ bucket
+                     | "people" | "glossary" | "concepts",   # mirrors the top-level memory/ bucket
       "target":      "<real path under memory/, e.g. repo/myrepo/foo.md"
                      "or feedback/bar.md>",
       "name":        "<slug>",
@@ -52,13 +54,45 @@ is shared with `commands/harvest-memory.md` and `memory/CONVENTIONS.md`:
       "type":        "feedback" | "context" | "adr" | ...,  # the note's frontmatter type
       "body":        "<markdown>",
       "source":      "user override" | "empirical" | "agent inference",
-      "date":        "YYYY-MM-DD"
+      "date":        "YYYY-MM-DD",
+      "frontmatter": {"<key>": <scalar> | [<scalar>, ...], ...}   # OPTIONAL
     }
 
 ``scope`` mirrors the top-level ``memory/`` bucket the note lands in; ``target``
 is the real relative path under ``memory/``; ``type`` is the note's frontmatter
 type. ``scope``'s bucket is validated against the canonical set; ``type`` is
 open-ended and only checked for presence.
+
+``frontmatter`` is the one optional field: extra frontmatter keys for the note,
+so a ``concepts/`` note can carry the ``seen_in`` / ``corroboration`` keys
+``memory/CONVENTIONS.md`` requires of one. Absent, ``null`` and ``{}`` all mean
+"declares nothing"; ``REQUIRED_FIELDS`` is unchanged. It is a flat dict whose
+values are a scalar (``str``, ``int``, ``float``, ``bool``) or a list of
+scalars, e.g. ``{"seen_in": ["repo/x", "repo/y"], "corroboration": 2}``.
+Rejected in phase 1 (rc 1, the key named, nothing written): a ``frontmatter``
+that is not an object; a nested object or list member; a ``null`` member; a key
+not matching ``[A-Za-z_][A-Za-z0-9_-]*``; and a key equal to ``name``,
+``description`` or ``type``, which promote already writes from the nomination's
+own fields and would otherwise emit twice.
+
+  * **Emission is type-aware.** A ``str`` goes through ``yaml_scalar`` (quoted
+    only when a bare value would misparse or be retyped); a ``bool`` writes
+    ``true`` / ``false``; an ``int`` or ``float`` writes bare. So JSON ``3``
+    writes ``corroboration: 3`` while JSON ``"3"`` writes
+    ``corroboration: "3"`` — the distinction is deliberate.
+  * **On create**, declared keys follow ``name`` / ``description`` / ``type``,
+    in insertion order.
+  * **On update**, the keys the nomination declares are rewritten; keys already
+    in the note that it does *not* declare are preserved untouched. That is
+    what lets a corroboration bump leave hand-added keys alone.
+  * **Dedup still keys on the body alone** (issue 10). A ``body`` nomination
+    whose hash is already recorded *for this target* is let through only when
+    a declared key renders differently from what the note stores; identical
+    text declaring nothing, or declaring what is already on disk, still dedups.
+    The update appends a second ledger line under the same hash. See
+    ``_frontmatter_only_update``. The ``units`` shape has no such exemption.
+  * **Reading back:** ``split_frontmatter`` does no type inference, so every
+    value reads back as a string (``corroboration: 3`` reads as ``"3"``).
 
 **Two payload shapes, and exactly one per nomination** (#180 stage 1,
 ADR 0007 *Decision 2*). The schema above is the canonical, agent-facing one and
@@ -204,6 +238,7 @@ from _learning_common import (
     REPO_DIR,
     VALID_SOURCES,
     content_hash12,
+    guard_brain,
     parse_ledger,
 )
 
@@ -212,6 +247,10 @@ from _learning_common import (
 # promote cannot drift from the filename the read manifest actually has.
 from begin_harvest import READ_NAME  # noqa: E402
 
+# `find_surrogate` backs `validate_frontmatter_values`; it lives beside
+# `yaml_scalar`, which refuses the same input as a backstop.
+from _wiki_common import find_surrogate
+
 # The managed block's format, parsing and composition — a second, independent
 # reason to change from the nomination validation / ledger / receipt / CLI
 # this file keeps (#208 split). Re-exported wholesale (`noqa: F401` on the
@@ -219,6 +258,8 @@ from begin_harvest import READ_NAME  # noqa: E402
 # module's own code below, and `tests/test_promote_learnings*.py`, which
 # reach these as `pl.<name>` — keeps working unchanged.
 from _promoted_block import (  # noqa: F401  (re-exported)
+    FRONTMATTER_FIELD,
+    MANAGED_KEYS,
     PROMOTED_BEGIN,
     PROMOTED_END,
     Unit,
@@ -238,6 +279,8 @@ from _promoted_block import (  # noqa: F401  (re-exported)
     _split_unit_chunk,
     _supersession_allowed,
     block_is_anchored,
+    declared_frontmatter,
+    declared_frontmatter_changed,
     existing_provenance,
     incoming_wins,
     plan_units,
@@ -349,6 +392,8 @@ VALID_SCOPE_BUCKETS = {
 # The ledger's fourth field is `<verb> <name>`. `promoted:` has always been the
 # only verb; `superseded:` is the second, and it exists so that supersession is
 # a recorded EVENT rather than something inferred from a line's absence.
+# `frontmatter:` is the third: a frontmatter-only update (issue 10) of a note
+# whose body, and therefore hash, is unchanged. See its note below.
 #
 # This is the open decision #180 asked to be made and stated rather than
 # buried. A superseded unit's hash **stays in the dedup set**: `parse_ledger`
@@ -368,6 +413,16 @@ VALID_SCOPE_BUCKETS = {
 # the date, so neither the extra line nor the newer date moves its number.
 LEDGER_VERB_PROMOTED = "promoted:"
 LEDGER_VERB_SUPERSEDED = "superseded:"
+# A frontmatter-only update (a corroboration bump) appends a line under the
+# SAME hash and target as the original promotion, and typically the same date
+# and name too. Composed with `promoted:` that line would be byte-identical to
+# the original and `_append_ledger_event`'s exact-duplicate guard would drop it,
+# so the update happened and nothing recorded it. A distinct verb makes the line
+# differ by construction. `parse_ledger` never reads the verb, so the hash stays
+# in the dedup set exactly as it does for `superseded:`. Residual, accepted: two
+# different bumps with the same date, target, hash and name still compose one
+# line, so the second is suppressed - one line per (date, target, hash, verb).
+LEDGER_VERB_FRONTMATTER = "frontmatter:"
 
 # The promotion receipt. Filename is fixed and lives beside the manifest so the
 # next step in the harvest flow can find it from the manifest path alone, with no
@@ -422,6 +477,96 @@ def validate_unrouted(nom: dict, label: str) -> str | None:
             f"error: {label}: invalid source {nom['source']!r} "
             f"(expected one of {sorted(VALID_SOURCES)})"
         )
+    return None
+
+
+# The nomination fields `render_frontmatter` / `_refresh_frontmatter` emit as
+# YAML scalars. A lone surrogate in any of them has no UTF-8 or YAML form.
+FRONTMATTER_FIELDS = ("name", "description", "type")
+
+
+def validate_frontmatter_values(nom: dict, label: str) -> str | None:
+    """Error message for a frontmatter value that cannot be written, or None.
+
+    A lone surrogate (what `json.loads` returns for a lone JSON surrogate
+    escape) cannot be encoded as UTF-8, so promote used to fail on it at write
+    time. `yaml_scalar`
+    would now escape it to ASCII and let it through, moving the failure into
+    `wiki_index`, which reads the note back. Rejecting it here, in phase 1,
+    keeps the failure with the tool that owns the input and writes nothing.
+    The label is shown with ``!r`` because it may itself carry the surrogate,
+    and printing a raw one would raise.
+    """
+    for field in FRONTMATTER_FIELDS:
+        bad = find_surrogate(nom[field])
+        if bad is not None:
+            return (
+                f"error: {label!r}: '{field}' contains a lone surrogate "
+                f"(U+{ord(bad):04X}), which cannot be written to a note. "
+                f"Remove it or replace it with the intended character."
+            )
+    return validate_extra_frontmatter(nom, label)
+
+
+# What an extra frontmatter key may look like. `render_frontmatter` writes the
+# key bare, and `_top_level_key` reads it back as everything before the first
+# colon, so a key with a colon, a space, a newline or a leading `#`/`-` would
+# write YAML that parses as something else. Narrower than YAML allows on
+# purpose: the keys this field exists for (`seen_in`, `corroboration`) are
+# identifiers, and refusing the rest costs nothing.
+_FRONTMATTER_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def validate_extra_frontmatter(nom: dict, label: str) -> str | None:
+    """Error message for a malformed optional `frontmatter` field, or None.
+
+    The field is a flat dict: scalar values, or lists of scalars (and nothing
+    nests deeper - `split_frontmatter` reads only flat scalars and `- ` lists,
+    so a nested value would be written and then never read back). Absent and
+    `null` are fine. A key that is one of `MANAGED_KEYS` is refused rather than
+    silently duplicated or overridden: the nomination already carries
+    `name`/`description`/`type` as top-level fields, and two sources for one
+    key is ambiguous. Each value and list item is then scanned for a lone
+    surrogate, the same phase-1 rejection the three fixed fields get.
+    """
+    declared = nom.get(FRONTMATTER_FIELD)
+    if declared is None:
+        return None
+    if not isinstance(declared, dict):
+        return (
+            f"error: {label!r}: '{FRONTMATTER_FIELD}' must be an object of "
+            f"scalar or list-of-scalar values, got {type(declared).__name__}"
+        )
+    for key, value in declared.items():
+        if not isinstance(key, str) or not _FRONTMATTER_KEY_RE.fullmatch(key):
+            return (
+                f"error: {label!r}: {FRONTMATTER_FIELD} key {key!r} is not a "
+                f"plain identifier (letters, digits, '_' and '-', not starting "
+                f"with a digit or '-')"
+            )
+        if key in MANAGED_KEYS:
+            return (
+                f"error: {label!r}: {FRONTMATTER_FIELD} key {key!r} is one of "
+                f"the keys promote already writes from the nomination's own "
+                f"'{key}' field. Set it there, not under '{FRONTMATTER_FIELD}'."
+            )
+        members = value if isinstance(value, list) else [value]
+        for member in members:
+            if not isinstance(member, (str, int, float)):
+                return (
+                    f"error: {label!r}: {FRONTMATTER_FIELD} key {key!r} holds a "
+                    f"{type(member).__name__}, but values must be scalars or "
+                    f"lists of scalars - nested objects and lists, and null, "
+                    f"cannot be written to a note."
+                )
+            bad = find_surrogate(member)
+            if bad is not None:
+                return (
+                    f"error: {label!r}: {FRONTMATTER_FIELD} key {key!r} contains "
+                    f"a lone surrogate (U+{ord(bad):04X}), which cannot be "
+                    f"written to a note. Remove it or replace it with the "
+                    f"intended character."
+                )
     return None
 
 
@@ -545,7 +690,7 @@ def _record_ledger(
             break
     else:
         lines.append(line)  # new content — append
-    ledger_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ledger_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
 
 
 def _append_ledger_event(ledger_path: Path, line: str) -> None:
@@ -560,16 +705,53 @@ def _append_ledger_event(ledger_path: Path, line: str) -> None:
     retraction* and lose the fact that the unit was ever promoted. Two facts,
     two lines.
 
-    Exact duplicates are skipped so a replayed manifest cannot stack identical
-    events. `parse_ledger` reads both lines — same hash, same target — so the
-    hash stays in the dedup set and the later event supplies the date; see
-    ``LEDGER_VERB_SUPERSEDED`` for why that is the intended outcome.
+    The events recorded this way are `superseded:` and `frontmatter:` (a
+    frontmatter-only update). Exact duplicates are skipped so a replayed
+    manifest cannot stack identical events; the distinct verb is what keeps a
+    `frontmatter:` line from being mistaken for the original `promoted:` line
+    when date, target, hash and name all match. `parse_ledger` reads both
+    lines — same hash, same target — so the hash stays in the dedup set and
+    the later event supplies the date; see ``LEDGER_VERB_SUPERSEDED`` for why
+    that is the intended outcome.
     """
     lines = ledger_path.read_text(encoding="utf-8").splitlines()
     if line in lines:
         return
     lines.append(line)
-    ledger_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ledger_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
+
+
+def _frontmatter_only_update(
+    nom: dict, h: str, ledger: dict[str, tuple[str, str]], note_path: Path
+) -> bool:
+    """May a `body` nomination whose hash ``h`` is in the ledger skip the dedup?
+
+    Issue 10: a corroboration bump changes only frontmatter, so its body hash
+    is already recorded and the dedup used to skip it - the bump silently did
+    not happen. The dedup key stays body-only on purpose (every existing ledger
+    entry was hashed that way; folding frontmatter in would re-promote them all),
+    so this is a narrow exemption from the *skip*, not a change to the key.
+    True only when all of these hold:
+
+      * the ledger records ``h`` against this nomination's own ``target`` - a
+        body promoted to one note is not let into another, where the update
+        path would replace that note's body with it;
+      * the nomination declares `frontmatter` at all - identical text that
+        declares nothing still dedups, and the note is not even read;
+      * the note still exists - a deleted note is not resurrected by a bump;
+      * `declared_frontmatter_changed` says a declared key's rendered lines
+        differ from what the note stores - so re-declaring what is already on
+        disk still dedups.
+
+    Runs in phase 2, per nomination, and reads only: phase 1's
+    validate-everything-before-any-write is untouched.
+    """
+    recorded = ledger.get(h)
+    if recorded is None or recorded[1] != nom["target"]:
+        return False
+    if not declared_frontmatter(nom) or not note_path.is_file():
+        return False
+    return declared_frontmatter_changed(note_path.read_text(encoding="utf-8"), nom)
 
 
 def stamp_command(staging_dir: Path, receipt_path: Path | None = None) -> str:
@@ -625,7 +807,7 @@ def write_receipt(
         "targets": targets,
         "written_at": datetime.now(timezone.utc).isoformat(),
     }
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="")
     return path
 
 
@@ -697,6 +879,10 @@ def promote(
             problem = validate_units(nom, label)
             if problem is not None:
                 return 1, [problem]
+
+        problem = validate_frontmatter_values(nom, label)
+        if problem is not None:
+            return 1, [problem]
 
         source = nom["source"]
         if source not in VALID_SOURCES:
@@ -823,7 +1009,7 @@ def promote(
                 continue
 
             note_path.parent.mkdir(parents=True, exist_ok=True)
-            note_path.write_text(plan.new_text, encoding="utf-8")
+            note_path.write_text(plan.new_text, encoding="utf-8", newline="")
             touched_dirs.add(note_path.parent)
             for unit in plan.recorded:
                 _record_ledger(
@@ -853,12 +1039,24 @@ def promote(
         source = nom["source"]
         h = content_hash12(nom[BODY_FIELD])
         ledger = parse_ledger(ledger_path)
-        if h in ledger or h in would_write:
-            skipped += 1
-            summary.append(f"skip (dedup)   {nom['target']} — {h} already promoted")
-            continue
-
         note_path = memory_dir / nom["target"]
+        # Body already promoted: skip, unless this is a frontmatter-only update
+        # of that same note (issue 10) — see `_frontmatter_only_update`. A hash
+        # seen only in `would_write` is a --dry-run repeat within this
+        # manifest; the disk does not yet show the earlier would-write, so
+        # there is nothing truthful to compare against and it dedups as before.
+        frontmatter_only = False
+        if h in ledger or h in would_write:
+            if h in would_write or not _frontmatter_only_update(
+                nom, h, ledger, note_path
+            ):
+                skipped += 1
+                summary.append(
+                    f"skip (dedup)   {nom['target']} — {h} already promoted"
+                )
+                continue
+            frontmatter_only = True
+
         existing = note_path.read_text(encoding="utf-8") if note_path.is_file() else None
 
         # Compute what writing would produce before deciding anything else
@@ -900,8 +1098,9 @@ def promote(
         if prov is not None:
             old_source, old_date = prov
             # Same-source refinement: the same source correcting its own note
-            # (body already differs — dedup let it through). Allow it even at
-            # equal priority / same day, which incoming_wins would reject.
+            # (body already differs, or declared frontmatter does — dedup let
+            # it through). Allow it even at equal priority / same day, which
+            # incoming_wins would reject.
             if old_source == source or incoming_wins(
                 source, nom["date"], old_source, old_date
             ):
@@ -917,28 +1116,38 @@ def promote(
         else:
             verb = "write"
 
-        ledger_line = (
-            f"- {nom['date']} | {nom['target']} | {h} | "
-            f"{LEDGER_VERB_PROMOTED} {nom['name']}"
-        )
+        ledger_verb = LEDGER_VERB_FRONTMATTER if frontmatter_only else LEDGER_VERB_PROMOTED
+        ledger_line = f"- {nom['date']} | {nom['target']} | {h} | {ledger_verb} {nom['name']}"
+        detail = f"{h} ({source}, frontmatter only)" if frontmatter_only else f"{h} ({source})"
 
         if dry_run:
             would_write.add(h)
             touched_dirs.add(note_path.parent)
-            summary.append(f"would {verb}  {nom['target']} — {h} ({source})")
+            summary.append(f"would {verb}  {nom['target']} — {detail}")
             promoted += 1
             promoted_targets.append(nom["target"])
             continue
 
         note_path.parent.mkdir(parents=True, exist_ok=True)
-        note_path.write_text(new_text, encoding="utf-8")
+        note_path.write_text(new_text, encoding="utf-8", newline="")
         touched_dirs.add(note_path.parent)
-        _record_ledger(
-            ledger_path, nom["target"], h, ledger_line, overwrite=(verb == "overwrite")
-        )
+        if frontmatter_only:
+            # Appended, never pruned or updated in place: `_record_ledger`
+            # would replace the original promotion line (same hash, same
+            # target) and lose it, and the audit trail is meant to show both
+            # events. The line carries `frontmatter:`, not `promoted:`, so it
+            # cannot be byte-identical to the original line and be dropped by
+            # `_append_ledger_event`'s duplicate guard. The repeated hash is
+            # harmless — dedup is set membership, as it already is for a
+            # superseded unit's hash.
+            _append_ledger_event(ledger_path, ledger_line)
+        else:
+            _record_ledger(
+                ledger_path, nom["target"], h, ledger_line, overwrite=(verb == "overwrite")
+            )
         promoted += 1
         promoted_targets.append(nom["target"])
-        summary.append(f"{verb:<9} {nom['target']} — {h} ({source})")
+        summary.append(f"{verb:<9} {nom['target']} — {detail}")
 
     prefix = "[dry-run] " if dry_run else ""
     tail = f", unrouted {unrouted}" if unrouted else ""
@@ -1021,6 +1230,14 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     except (AttributeError, ValueError):
         pass
+
+    # Refuse before touching the manifest if this checkout is not the brain —
+    # see _learning_common's "brain guard" section. This is the write path the
+    # original incident went through, so it is the entry point this check
+    # matters most for.
+    rc = guard_brain()
+    if rc:
+        return rc
 
     manifest = Path(args.manifest)
     if not manifest.is_file():

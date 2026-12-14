@@ -34,6 +34,7 @@ from pathlib import Path
 
 from _learning_common import content_hash12, priority
 from _marker_block import MarkerBlock, fenced_line_indices, split_lines
+from _wiki_common import yaml_scalar
 
 # Matches the provenance line this script writes (now inside the managed block),
 # so an existing note's recorded source/date can be read back for the
@@ -83,15 +84,71 @@ _UNIT_ANCHOR_RE = re.compile(
 )
 
 
+MANAGED_KEYS = ("name", "description", "type")
+
+# The optional nomination field carrying extra frontmatter keys: a flat dict
+# whose values are scalars or lists of scalars (`seen_in`, `corroboration`,
+# ...). `promote_learnings.validate_frontmatter_values` owns rejecting anything
+# else in phase 1; by the time a nomination reaches this module it is sound.
+FRONTMATTER_FIELD = "frontmatter"
+
+
+def declared_frontmatter(nom: dict) -> dict:
+    """The extra frontmatter keys ``nom`` declares, in insertion order.
+
+    Absent, `null` and `{}` all mean "declares nothing" - the same reading
+    `is_units_shaped` gives a `null` `units`, so a generator that emits the key
+    unconditionally keeps working. Non-dict values never get this far: phase 1
+    refuses them.
+    """
+    declared = nom.get(FRONTMATTER_FIELD)
+    return declared if isinstance(declared, dict) else {}
+
+
+def _frontmatter_scalar(value: object) -> str:
+    """One scalar as YAML, by its type: only a string needs quoting.
+
+    A ``str`` goes through `yaml_scalar` (quoted when it would not parse or
+    would be retyped, so the string ``"3"`` stays ``"3"``). A ``bool`` is the
+    YAML literal ``true``/``false`` - tested before ``int``, since ``bool`` is a
+    subclass of it. An ``int``/``float`` is written bare, so the number ``3``
+    reads back as a number to an external parser, matching the repo's own
+    ``corroboration: 1`` convention. Phase 1 refuses every other type.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return yaml_scalar(value)
+
+
+def _frontmatter_lines(key: str, value: object) -> list[str]:
+    """The column-0 line(s) that write ``key: value`` into a frontmatter block.
+
+    A scalar is one line; a list is ``key:`` followed by one ``  - item`` line
+    per item (the only list shape `_wiki_common.split_frontmatter` reads).
+    Each scalar and list item is emitted by `_frontmatter_scalar`: strings are
+    quoted where needed, numbers and booleans are written as YAML literals.
+    Raw interpolation here is the bug #230 repaired.
+    """
+    if isinstance(value, list):
+        return [f"{key}:"] + [f"  - {_frontmatter_scalar(item)}" for item in value]
+    return [f"{key}: {_frontmatter_scalar(value)}"]
+
+
 def render_frontmatter(nom: dict) -> str:
-    """The YAML frontmatter block promote manages (name/description/type)."""
-    return (
-        "---\n"
-        f"name: {nom['name']}\n"
-        f"description: {nom['description']}\n"
-        f"type: {nom['type']}\n"
-        "---\n"
-    )
+    """The YAML frontmatter block promote manages (name/description/type).
+
+    Values go through `yaml_scalar`: plain when safe, double-quoted when a bare
+    value would not parse (`name: a: b`) or would be retyped (`description: no`).
+
+    Any keys the nomination declares under `frontmatter` follow the three
+    managed ones, in the order the nomination gave them.
+    """
+    keys = {k: nom[k] for k in MANAGED_KEYS}
+    keys.update(declared_frontmatter(nom))
+    lines = [ln for k, v in keys.items() for ln in _frontmatter_lines(k, v)]
+    return "---\n" + "\n".join(lines) + "\n---\n"
 
 
 def render_block(nom: dict) -> str:
@@ -303,32 +360,146 @@ def _split_raw_frontmatter(text: str) -> tuple[str, str]:
     return text[: end + 5], text[end + 5:]
 
 
+def _top_level_key(ln: str) -> str | None:
+    """The frontmatter key ``ln`` opens, or ``None`` if it opens none.
+
+    Only column 0 counts. An indented ``name:`` is not a key at all — it is
+    *inside* the preceding key's block scalar, where YAML reads it as literal
+    text. Rewriting it as a key is what emptied the enclosing block and left a
+    duplicate ``name`` behind.
+    """
+    if not ln or ln[0].isspace():
+        return None
+    stripped = ln.strip()
+    if stripped == "---" or stripped.startswith("- ") or ":" not in ln:
+        return None
+    return ln.split(":", 1)[0].strip()
+
+
+def _value_span_end(lines: list[str], i: int) -> int:
+    """Index of the first line past the value opened at ``lines[i]``.
+
+    A key's value can run on past its own line — a ``|``/``>`` block scalar, a
+    quoted scalar wrapped over several lines, a nested list — and every such
+    continuation is indented. Replacing only the ``key:`` line therefore
+    orphans the rest of the old value. Since `render_frontmatter` and this
+    function emit the new value through `yaml_scalar`, an orphan left under a
+    quoted value does not parse at all; under a plain one YAML folds it into
+    the new value instead, which is worse, because that exits 0.
+
+    Interior blank lines belong to a block scalar, so a blank run is consumed
+    only when a more-indented line follows it; a blank line that merely
+    precedes the next key is left where the author put it.
+
+    A column-0 ``- item`` line also continues the value: YAML allows a block
+    sequence to sit at its key's own indentation, and a human may have written
+    one. The closing ``---`` is not one (it has no space after the dash).
+    """
+    j = end = i + 1
+    while j < len(lines):
+        if not lines[j].strip():
+            j += 1
+        elif lines[j][0].isspace() or lines[j] == "-" or lines[j].startswith("- "):
+            j += 1
+            end = j
+        else:
+            break
+    return end
+
+
 def _refresh_frontmatter(fm_raw: str, nom: dict) -> str:
     """Update name/description/type in ``fm_raw``, preserving every other line.
 
     Extra keys, ordering, and formatting are kept; managed keys absent from the
     block are inserted before the closing ``---``.
+
+    The keys the nomination *declares* under `frontmatter` are managed for this
+    run too, so they are rewritten (or inserted) exactly like the three fixed
+    ones. That is what makes a corroboration bump work: were they left
+    unmanaged, the old `corroboration` would be preserved and the update would
+    change the body while exiting 0 with the stale count. A key the nomination
+    does NOT declare is untouched, so a hand-added key still survives.
+
+    A managed key is replaced *with its whole value* — see `_value_span_end`
+    for why its continuation lines have to go too, and `_top_level_key` for why
+    an indented one is not a managed key in the first place. Together they also
+    make the function idempotent: what it writes is the key's column-0 line
+    plus, for a list, its indented ``- item`` lines, and a second pass consumes
+    exactly those continuation lines and rewrites them to the same bytes.
     """
-    managed = {"name": nom["name"], "description": nom["description"], "type": nom["type"]}
+    managed = {k: nom[k] for k in MANAGED_KEYS}
+    managed.update(declared_frontmatter(nom))
     lines = fm_raw.splitlines()
     seen: set[str] = set()
     out: list[str] = []
-    for ln in lines:
-        stripped = ln.strip()
-        if ":" in ln and not stripped.startswith("- ") and stripped != "---":
-            key = ln.split(":", 1)[0].strip()
-            if key in managed:
-                out.append(f"{key}: {managed[key]}")
-                seen.add(key)
-                continue
-        out.append(ln)
-    missing = [k for k in ("name", "description", "type") if k not in seen]
+    i = 0
+    while i < len(lines):
+        key = _top_level_key(lines[i])
+        if key in managed:
+            out.extend(_frontmatter_lines(key, managed[key]))
+            seen.add(key)
+            i = _value_span_end(lines, i)
+            continue
+        out.append(lines[i])
+        i += 1
+    missing = [k for k in managed if k not in seen]
     if missing and out and out[-1].strip() == "---":
         insert_at = len(out) - 1
         for k in missing:
-            out.insert(insert_at, f"{k}: {managed[k]}")
-            insert_at += 1
+            for ln in _frontmatter_lines(k, managed[k]):
+                out.insert(insert_at, ln)
+                insert_at += 1
     return "\n".join(out) + "\n"
+
+
+def declared_frontmatter_changed(existing_text: str | None, nom: dict) -> bool:
+    """Would the update path change a key ``nom`` declares under `frontmatter`?
+
+    `promote()` asks this of a `body` nomination whose body hash is already in
+    the ledger (issue 10): a corroboration bump changes only frontmatter, so its
+    body dedups, and without this the bump silently does not happen. True only
+    when the nomination declares at least one key AND that key's stored lines
+    differ from what `_refresh_frontmatter` would write for it.
+
+    The comparison is **rendered form against stored form**, line for line, via
+    the same `_frontmatter_lines` the update path emits with. Reading the note
+    back through `split_frontmatter` instead would erase exactly the distinction
+    type-aware emission keeps: the int ``3`` (``corroboration: 3``) and the
+    string ``"3"`` (``corroboration: "3"``) both read back as ``"3"``. Trailing
+    whitespace on a stored line is ignored; any other difference - a missing
+    key, a changed value, a list in a non-canonical shape - counts, because the
+    update path would rewrite it. Once rewritten, the same declaration compares
+    equal, so a replay still dedups.
+
+    False when there is no note, or the note has no frontmatter block: the
+    update path writes frontmatter only into a block that already exists (see
+    `_splice_block`), so a declared key there could never land, and reporting a
+    change would let the nomination through on every run to rewrite nothing.
+    Keys the nomination does not declare are never looked at.
+    """
+    declared = declared_frontmatter(nom)
+    if not declared or existing_text is None:
+        return False
+    fm_raw, _ = _split_raw_frontmatter(existing_text)
+    if not fm_raw:
+        return False
+    lines = fm_raw.splitlines()
+    stored: dict[str, list[list[str]]] = {}
+    i = 0
+    while i < len(lines):
+        key = _top_level_key(lines[i])
+        if key in declared:
+            end = _value_span_end(lines, i)
+            stored.setdefault(key, []).append([ln.rstrip() for ln in lines[i:end]])
+            i = end
+            continue
+        i += 1
+    for key, value in declared.items():
+        want = _frontmatter_lines(key, value)
+        spans = stored.get(key)
+        if not spans or any(span != want for span in spans):
+            return True
+    return False
 
 
 def _splice_block(

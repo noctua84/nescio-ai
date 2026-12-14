@@ -31,6 +31,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      # github-action/claude-review-core.yml is generated; fail fast if it is
+      # stale. Fix: run `python scripts/build_review_core.py` and commit.
+      - name: Review core is up to date with its generator
+        run: python scripts/build_review_core.py --check
       - run: pip install pyyaml==6.0.3
       - run: PYTHONPATH=scripts python -m unittest discover -s tests -v
 
@@ -334,17 +338,33 @@ jobs:
       # below the install, where the absence of a dependency is structural
       # instead of merely asserted.
       - run: python -m unittest discover -s docs_site -p "test_ci_coverage.py" -v
+      # docs_site/test_workflow_module_gate.py reads module-gate.yml with
+      # PyYAML. It used to be in tests/ and redded every downstream instance,
+      # which ships tests/ but not .github/. The `tests` job installs pyyaml for
+      # its own suite; this job is a separate runner and has none, and the
+      # mkdocs-material install below is `continue-on-error`, so PyYAML cannot be
+      # borrowed from it. Hence an explicit pin, the same one `tests` uses, and a
+      # step that fails hard: a missing parser must not read as a passing check.
+      - run: pip install --retries 5 --timeout 30 pyyaml==6.0.3
+      - run: python -m unittest discover -s docs_site -p "test_workflow_module_gate.py" -v
       # Same hard pin as .github/workflows/docs.yml, and for the same reason:
       # the custom schemes are coupled to Material's CSS variable names. Keep
       # the two in step.
       - id: install
         continue-on-error: true
         run: pip install --retries 5 --timeout 30 mkdocs-material==9.7.7
-      # NO `if:` HERE, DELIBERATELY. test_gen_catalog.py imports stdlib plus
-      # gen_catalog, which is itself stdlib-only -- it does not care whether the
-      # step above worked. It holds the strict roster guarantee and nothing else
+      # NO `if:` HERE, DELIBERATELY. The generator suites import stdlib plus
+      # the `gen_*` modules, which are themselves stdlib-only (`gen_theme.py`
+      # additionally reads `scripts/_crew_common`, which is in this repo and
+      # also stdlib-only) -- none of them care whether the step above worked.
+      # test_gen_catalog.py holds the strict roster guarantee and nothing else
       # does, so it must not be reachable by a PyPI outage.
-      - run: python -m unittest discover -s docs_site -p "test_gen_catalog.py" -v
+      #
+      # The pattern is a glob, not one filename, so a new generator's suite
+      # (`test_gen_commands.py`, `test_gen_theme.py`, `test_gen_lifecycle.py`)
+      # runs here the moment it lands instead of needing a step of its own --
+      # which is the gap docs_site/test_ci_coverage.py exists to catch.
+      - run: python -m unittest discover -s docs_site -p "test_gen_*.py" -v
       # `outcome` is the step's result BEFORE continue-on-error rewrites it;
       # `conclusion` would read `success` here no matter what happened, which is
       # exactly the silent-green failure mode being guarded against.

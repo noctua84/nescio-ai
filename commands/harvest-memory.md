@@ -17,8 +17,9 @@ Two memory stores coexist:
 - `~/.claude/projects/<path-slug>/memory/` — where session-captured memory lands
   automatically. Keyed by the absolute clone path → **machine-local, not synced,
   not portable**.
-- repo `memory/` (symlinked to `~/.claude/memory` by `install.py`) —
-  **version-controlled and synced** across machines.
+- the brain's `memory/` (symlinked to `~/.claude/memory` by `install.py`; see
+  [Run it in the brain](#run-it-in-the-brain)) — **version-controlled and
+  synced** across machines.
 
 This command curates the former into the latter. Nothing here is automatic;
 you review each item before it's committed to the repo.
@@ -51,10 +52,38 @@ durable repo memory:
 - `memory/glossary.md`, `memory/people/`, `memory/context/` — cross-cutting
   global facts.
 
+## Run it in the brain
+
+Every step below writes into one specific tree, and it is not necessarily the
+repository you are standing in. The **brain** is whichever repository
+`~/.claude/memory` resolves to — nothing else:
+
+```bash
+readlink -f ~/.claude/memory    # the repository containing this directory is the brain
+```
+
+- **Having a `memory/` tree does not make a checkout the brain.** A framework or
+  template checkout ships an example tree for consumers to copy. Promoting into
+  it misfiles the note *and* pollutes the template.
+- **Run every script in this flow from the brain.** `_learning_common.py`
+  derives `REPO_DIR` from the script file's own location, not from your working
+  directory. A sibling checkout's copy of `promote_learnings.py` therefore
+  writes into the sibling's tree — silently, exit 0, with a success summary.
+- **A wrong destination falsifies content, not just placement.** The promoter
+  reads the destination tree to deduplicate and to resolve contradictions, so
+  against the wrong tree every conclusion the pass draws about memory (this note
+  is new, no ledger exists, nothing contradicts it) comes out wrong in the same
+  direction.
+- **"The `--dry-run` paths sit under my worktree" is not a sufficient check.** In
+  the cross-repo case they do: a legitimate repo root, just not the brain's.
+  Resolving the symlink is the check that discriminates. Do it before step 1,
+  and confirm the directory you run from is the repository it names.
+
 ## Steps
 
 1. **Open the harvest, then read the sources.** Before reading anything, declare
-   what this pass is about to read:
+   what this pass is about to read (from the brain — see
+   [Run it in the brain](#run-it-in-the-brain)):
 
    ```bash
    python scripts/begin_harvest.py
@@ -101,7 +130,8 @@ durable repo memory:
    - Spans multiple repos in an initiative → `memory/projects/<project-name>/`
    - Global (glossary term, person, standing preference) → the matching
      top-level `memory/` file.
-3. **Deduplicate.** Check the destination first. Update an existing note in
+3. **Deduplicate.** Check the destination first — the brain's `memory/`, not
+   whichever tree is nearest. Update an existing note in
    place rather than creating a near-duplicate; drop anything already captured
    or since proven wrong. (The promote tool also skips anything already in
    `memory/learning-log.md` by body hash — this step is the human pass that
@@ -116,7 +146,7 @@ durable repo memory:
 
    | Field | Meaning |
    |---|---|
-   | `scope` | Top-level `memory/` bucket the note lands in: `repo/<name>` \| `projects/<name>` \| `context` \| `feedback` \| `people` \| `glossary`. The bucket (part before any `/`) is validated. |
+   | `scope` | Top-level `memory/` bucket the note lands in: `repo/<name>` \| `projects/<name>` \| `context` \| `feedback` \| `people` \| `glossary` \| `concepts`. The bucket (part before any `/`) is validated. |
    | `target` | The note's real path under `memory/`, e.g. `repo/myrepo/readiness-loop.md` or `feedback/bar.md`. Must stay inside `memory/`. |
    | `name` | Short identifier / note title. |
    | `description` | One-line index summary (the text used in the `MEMORY.md` link). |
@@ -124,12 +154,23 @@ durable repo memory:
    | `body` | The note body (markdown), portability-rewritten per step 4. |
    | `source` | Source class: `user override` \| `empirical` \| `agent inference`. |
    | `date` | `YYYY-MM-DD` the learning was observed. |
+   | `frontmatter` | **Optional.** Extra frontmatter keys for the note, as a flat object: each value a scalar (string, number, boolean) or a list of scalars. Use it on a `concepts/` note for `seen_in` and `corroboration`. Absent, `null` and `{}` all mean "declares nothing". Rejected before anything is written: a non-object, a nested object or list member, a `null` member, a key that is not a plain identifier (`[A-Za-z_][A-Za-z0-9_-]*`), and the keys `name`, `description` and `type` (set those on the nomination itself). |
    | `unrouted` | **Optional.** `true` declares that you could not determine where to file this learning. Switches the nomination onto the unrouted path below; omit it (or leave it false) for every ordinary nomination. |
    | `unrouted_reason` | Required **only** when `unrouted` is true: one line on why no target could be determined. |
 
-   All fields are required; a nomination missing any of them (or naming a
-   `scope` bucket / `source` outside the sets above, or a `target` that escapes
-   `memory/`) is rejected before anything is written.
+   All fields are required except `frontmatter` and the unrouted pair; a
+   nomination missing any of them (or naming a `scope` bucket / `source` outside
+   the sets above, or a `target` that escapes `memory/`) is rejected before
+   anything is written.
+
+   **`frontmatter` is typed, so write the JSON type you mean.** A string is
+   quoted in the note only when a bare value would misparse; a boolean writes
+   `true` / `false`; a number writes bare. JSON `3` becomes `corroboration: 3`,
+   whereas JSON `"3"` becomes `corroboration: "3"` — for a count, use the number.
+   On a new note the declared keys follow `name` / `description` / `type`, in the
+   order you give them. On an existing note, the keys you declare are rewritten
+   and any other key already in the note is left alone. The note
+   reader does no type inference — every value reads back as a string.
 
    **If you cannot decide where a learning belongs, say so — do not guess at a
    target.** A nomination may declare itself unrouted, and that declaration is a
@@ -191,6 +232,27 @@ durable repo memory:
    ]
    ```
 
+   Example concept nomination carrying `frontmatter`:
+
+   ```json
+   [
+     {
+       "scope": "concepts",
+       "target": "concepts/backup-before-symlink.md",
+       "name": "back up before symlinking",
+       "description": "replace-in-place installs lose the user's file unless it is backed up first",
+       "type": "convention",
+       "body": "Any installer that swaps a real file for a symlink must back the file up first...",
+       "source": "empirical",
+       "date": "2026-07-12",
+       "frontmatter": {"seen_in": ["repo/x", "repo/y"], "corroboration": 2}
+     }
+   ]
+   ```
+
+   This writes `seen_in:` as a two-item list and `corroboration: 2` after the
+   `name` / `description` / `type` lines.
+
 6. **Present a summary** of the drafted nominations — scope, target, source
    class, and date for each — and ask for explicit confirmation before anything
    is written or committed.
@@ -200,8 +262,9 @@ durable repo memory:
    python scripts/promote_learnings.py eval/learnings/<timestamp>/manifest.json
    ```
 
-   It writes each note under `memory/`, tags it with the provenance line,
-   resolves contradictions against any existing note, appends to
+   It writes each note under the `memory/` of the repository the script lives in
+   (the brain, provided you ran the brain's copy), tags it with the provenance
+   line, resolves contradictions against any existing note, appends to
    `memory/learning-log.md`, and prints one summary line per note it wrote or
    updated. It does **no git work at all** — nothing is staged, and freshly
    created notes are left untracked. Keep that summary: it is the list of paths
@@ -248,11 +311,13 @@ durable repo memory:
    derivable from the trail, so the script emits an explicit *insufficient
    data* note there instead of a number, and you write the real thing by hand.
 9. **Deliver via branch + PR — never commit the harvest on `main`.** The
-    harvest itself has to run in the **main checkout**, not a worktree:
-    `~/.claude/memory` symlinks to `<repo>/memory` and
-    `scripts/promote_learnings.py` writes relative to the repo root, so promoted
-    notes necessarily land in the shared clone's working tree. Deliver them from
-    a branch rather than committing where you happen to be standing:
+    harvest itself has to run in the **main checkout of the brain** (the
+    repository `readlink -f ~/.claude/memory` resolves into), not a worktree and
+    not some other repository that happens to have a `memory/` tree:
+    `scripts/promote_learnings.py` writes relative to the root of the repo its
+    own file sits in, so promoted notes necessarily land in that clone's working
+    tree. Deliver them from a branch rather than committing where you happen to
+    be standing:
 
     ```bash
     # staged changes travel with the switch

@@ -50,6 +50,8 @@ SOURCES: list[tuple[str, Path]] = [
     ("claude-code/commands", CLAUDE_DIR / "commands"),
     ("claude-code/skills", CLAUDE_DIR / "skills"),
     ("claude-code/memory", CLAUDE_DIR / "memory"),
+    ("claude-code/hooks", CLAUDE_DIR / "hooks"),
+    ("claude-code/scripts", CLAUDE_DIR / "scripts"),
     ("claude-desktop/claude_desktop_config.json", desktop_config_path()),
 ]
 
@@ -106,7 +108,7 @@ def main() -> int:
         print("\nNothing new to adopt — every source is already recorded terminal in the ledger.")
         return 0
 
-    (run_dir / "sources.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+    (run_dir / "sources.json").write_text(json.dumps(records, indent=2), encoding="utf-8", newline="")
 
     rows = "\n".join(
         f"| `{r['label']}` | `{r['source']}` | {r['kind']} | {r['files']} | `{r['sha8']}` | {r['state']} |"
@@ -122,6 +124,7 @@ def main() -> int:
         + ("\n## Skipped (already done)\n\n| Item | sha8 | Status |\n|------|------|--------|\n"
            + "\n".join(skipped) + "\n" if skipped else ""),
         encoding="utf-8",
+        newline="",
     )
 
     print(f"\nStaged {len(records)} item(s) into {run_dir}")
