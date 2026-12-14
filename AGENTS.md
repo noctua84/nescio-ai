@@ -7,8 +7,8 @@ by Claude Code and `CLAUDE.md` does not import it.
 ## What this repo is
 
 NescioAI is a portable, version-controlled agent crew **for Claude Code**:
-`agents/*.md` charters, `skills/*/SKILL.md`, a learning loop in `hooks/`, and
-`memory/`. **Claude Code is the reference harness** and the only one with
+`agents/*.md` charters, `skills/*/SKILL.md`, `hooks/` (the learning loop and a PreToolUse guard for
+the CI-gate agent), and `memory/`. **Claude Code is the reference harness** and the only one with
 first-class support. If you are an agent running under a different harness
 (Codex CLI, OpenCode, etc.), you can still work on this *repository's own
 source* — read, edit Python and Markdown, run the test suite — but you are not
@@ -36,12 +36,16 @@ Claude Code's dispatch model.
 - Conventional commit messages (`feat` / `fix` / `chore` / `docs` / `refactor`).
 - Branch for changes; never commit straight to the default branch.
 - ADRs live in `memory/repo/nescio/adr/`, indexed by `scripts/wiki_index.py`.
+- The three builder charters are generated: edit `agents/_src/tiers.md.tmpl` and
+  run `python scripts/render_tiers.py`. A hand edit reds the required `tests` job;
+  the project hook that blocks it inside Claude Code (`scripts/tier_hook.py`) does
+  not run under other harnesses.
 - Module tripwire: files over 400 lines are checked by `scripts/module_scan.py`;
   see `CONTRIBUTING.md`'s "module gate" section for what clears it.
 
 ## Two hard boundaries
 
-1. **Nothing non-Claude goes in `agents/`.** Every file there is a Claude Code
+1. **Nothing non-Claude goes in `agents/`.** Every `agents/*.md` is a Claude Code
    agent charter with a Claude model ID in its frontmatter;
    `tests/test_agent_definitions.py` pins the allowed model IDs and reds on
    anything else. A non-Claude rendering of a charter is a *generated*
