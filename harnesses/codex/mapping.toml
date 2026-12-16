@@ -66,7 +66,7 @@ replace = "$NESCIO_HOME/memory/"
 
 [[substitutions]]
 path = "projects/"
-phrase = "(Claude Code session transcripts: not available on Codex — skip this step)"
+phrase = "[a Claude Code-only location — not available on Codex; skip this step]"
 
 # Provenance stamp, copied into every generated file's header.
 [verified_against]
