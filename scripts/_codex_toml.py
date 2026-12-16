@@ -3,8 +3,8 @@
 The standard library reads TOML (`tomllib`) but cannot write it, and ADR 0001
 rules out a dependency.
 
-* `load_mapping` — reads and validates `harnesses/codex/mapping.toml`, and
-  compiles its `[[substitutions]]` into ordered regexes.
+* `load_mapping` — reads and validates `harnesses/codex/mapping.toml`, compiles
+  its `[[substitutions]]` into ordered regexes and reads its `[[rewrites]]`.
 * `basic_string` — a one-line `"…"` string, every special character escaped.
 * `multiline_string` — a charter body. A multi-line *literal* string (triple
   single quotes) when the text allows one, so backslashes and backticks read
@@ -17,14 +17,41 @@ from __future__ import annotations
 
 import re
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 TIERS = ("complex", "standard", "simple")
 STAMP_KEYS = ("codex_cli_version", "doc_url", "date_verified", "note")
-_CLAUDE_PREFIX = r"(?:~/|\$HOME/)?\.claude/"
+# Any spelling of the Claude config directory left in output: `.claude/`, a bare
+# `~/.claude`, a Windows `.claude\`. `\b` stops at `.claudeignore`.
+LEFTOVER_CLAUDE = re.compile(r"\.claude\b")
+# A `.claude/` that follows a path character is somebody else's directory
+# (`/home/u/.claude/`, `C:\u\.claude/`), not the one this crew maps.
+_NOT_AFTER_PATH = r"(?<![\w.\-/\\])"
+_HOME_PREFIXES = r"(?:~/|\$HOME/|\$\{HOME\}/)"
+# Punctuation that closes a sentence or a parenthesis, not a path.
+_TRAILING_PUNCTUATION = r"""(?<![.,;:!?)\]}'"])"""
 _BARE_KEY_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
 _ESCAPES = {"\\": "\\\\", '"': '\\"', "\b": "\\b", "\t": "\\t", "\n": "\\n",
             "\f": "\\f", "\r": "\\r"}
+
+
+@dataclass(frozen=True)
+class Substitution:
+    """One `[[substitutions]]` entry, compiled. `project` is the replacement for a
+    bare `.claude/` (the project-level directory) when it differs from `replace`."""
+    pattern: re.Pattern
+    replace: str
+    project: str | None = None
+
+
+@dataclass(frozen=True)
+class Rewrite:
+    """One `[[rewrites]]` entry: an exact sentence swapped for its Codex-true form.
+    `charter` is a functional name; None applies to every emitted charter."""
+    source: str
+    replace: str
+    charter: str | None = None
 
 
 class GenerationError(ValueError):
@@ -154,25 +181,53 @@ def load_mapping(path: Path) -> dict:
                               f"{', '.join(STAMP_KEYS)} — the provenance stamp is required")
     return {"models": models, "emit": emit, "exclude": exclude,
             "substitutions": _compile_substitutions(data.get("substitutions", []), path),
+            "rewrites": _read_rewrites(data.get("rewrites", []), path),
             "stamp": {k: str(stamp[k]) for k in STAMP_KEYS}}
 
 
-def _compile_substitutions(entries: object, path: Path) -> list[tuple[re.Pattern, str]]:
+def _compile_substitutions(entries: object, path: Path) -> list[Substitution]:
     if not isinstance(entries, list):
         raise GenerationError(f"{path.name}: substitutions must be [[substitutions]] entries")
     compiled = []
     for number, entry in enumerate(entries, start=1):
         where = f"{path.name}: [[substitutions]] entry {number}"
-        claude_path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict):
+            raise GenerationError(f"{where}: not a table")
+        claude_path = entry.get("path")
         if not isinstance(claude_path, str) or not claude_path.endswith("/"):
             raise GenerationError(f"{where}: `path` must be a string ending in `/`")
         given = [k for k in ("replace", "phrase") if isinstance(entry.get(k), str)]
-        if len(given) != 1 or ".claude/" in entry[given[0]]:
-            raise GenerationError(f"{where}: set exactly one of `replace` / `phrase`, "
-                                  f"without `.claude/` in it")
-        if given == ["replace"]:
-            pattern = _CLAUDE_PREFIX + re.escape(claude_path)
-        else:  # the whole path, and its backticks when it is code-quoted
-            pattern = r"(`?)" + _CLAUDE_PREFIX + re.escape(claude_path) + r"[^\s`]*\1"
-        compiled.append((re.compile(pattern), entry[given[0]]))
+        project = entry.get("project_replace")
+        texts = [entry[k] for k in given] + ([project] if isinstance(project, str) else [])
+        if (len(given) != 1 or any(LEFTOVER_CLAUDE.search(text) for text in texts)
+                or (project is not None and (not isinstance(project, str) or given != ["replace"]))):
+            raise GenerationError(f"{where}: set exactly one of `replace` / `phrase`, without "
+                                  f"`.claude` in it; `project_replace` is a string and goes "
+                                  f"with `replace`")
+        target = r"\.claude/" + re.escape(claude_path)
+        if given == ["replace"]:  # `home` tells `~/.claude/` from a project-level `.claude/`
+            pattern = _NOT_AFTER_PATH + "(?P<home>" + _HOME_PREFIXES + ")?" + target
+        else:  # the whole path, and its backticks when code-quoted, minus trailing punctuation
+            bare = _NOT_AFTER_PATH + _HOME_PREFIXES + "?" + target + r"[^\s`]*"
+            pattern = f"`{bare}`|{bare}{_TRAILING_PUNCTUATION}"
+        compiled.append(Substitution(re.compile(pattern), entry[given[0]], project))
     return compiled
+
+
+def _read_rewrites(entries: object, path: Path) -> list[Rewrite]:
+    if not isinstance(entries, list):
+        raise GenerationError(f"{path.name}: rewrites must be [[rewrites]] entries")
+    rewrites = []
+    for number, entry in enumerate(entries, start=1):
+        where = f"{path.name}: [[rewrites]] entry {number}"
+        entry = entry if isinstance(entry, dict) else {}
+        source, replace, charter = entry.get("source"), entry.get("replace"), entry.get("charter")
+        if not isinstance(source, str) or not source:
+            raise GenerationError(f"{where}: `source` must be the exact sentence to replace")
+        if not isinstance(replace, str) or LEFTOVER_CLAUDE.search(replace):
+            raise GenerationError(f"{where}: `replace` must be a string (empty drops the "
+                                  f"sentence), without `.claude` in it")
+        if charter is not None and (not isinstance(charter, str) or not charter):
+            raise GenerationError(f"{where}: `charter` must be a charter name when given")
+        rewrites.append(Rewrite(source, replace, charter))
+    return rewrites

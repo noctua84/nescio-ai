@@ -35,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import _codex_translate as tr  # noqa: E402
 import gen_codex_agents as gen  # noqa: E402
 from _crew_common import themed_name  # noqa: E402
 from _theme_common import detect_theme  # noqa: E402
@@ -204,11 +205,12 @@ class TestContent(_Committed):
     def test_read_only_instruction_follows_the_claude_tools(self):
         for filename, table in self.parsed.items():
             with self.subTest(file=filename):
-                tools = self.source(filename).fields.get("tools")
-                names = {t.strip() for t in tools.split(",")} if tools else None
+                fields = self.source(filename).fields
+                tools = fields.get("tools")
                 text = table["developer_instructions"]
-                has_note = gen.READ_ONLY in text or gen.READ_ONLY_REPORT in text
-                self.assertEqual(has_note, names is not None and "Edit" not in names,
+                has_note = tr.READ_ONLY in text or tr.READ_ONLY_REPORT in text
+                self.assertEqual(has_note, bool(tr.read_only_instruction(
+                    tools, fields.get("disallowedTools"))),
                                  f"{filename}: read-only instruction does not match the "
                                  f"charter's tools {tools!r}")
 

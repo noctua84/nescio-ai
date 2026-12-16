@@ -48,13 +48,21 @@ validator = "Not in the v1 subset: it reviews planner's plans, and planner is no
 vision = "Not in the v1 subset: it keeps large media out of the orchestrator's context, and there is no orchestrator on Codex."
 
 # Per-harness substitution pass over every emitted charter, applied in order.
-# `path` is what follows `.claude/` under any spelling — `~/.claude/`,
-# `$HOME/.claude/` or bare `.claude/`. `replace` rewrites that prefix and keeps
-# the rest of the path; `phrase` replaces the whole path (and its enclosing
-# backticks) with fixed text. Any `.claude/` left afterwards is a generator error.
+# `path` is what follows `.claude/` under the spellings `~/.claude/`,
+# `$HOME/.claude/`, `${HOME}/.claude/` and bare (project-level) `.claude/`. A
+# `.claude/` that follows another path character (`/home/u/.claude/`) is not
+# rewritten, so it fails the guard below instead of being half-mapped.
+# `replace` rewrites that prefix and keeps the rest of the path;
+# `project_replace`, when set, is used instead for a bare `.claude/` (the
+# project-level directory) while `replace` serves the home-level spellings.
+# `phrase` replaces the whole path (and its enclosing backticks, but not the
+# punctuation that follows it) with fixed text. Any `.claude` left afterwards,
+# in any spelling (`.claude/`, `.claude\`, a bare `~/.claude`), is a generator
+# error.
 [[substitutions]]
 path = "skills/"
 replace = "~/.agents/skills/"
+project_replace = ".agents/skills/"
 
 [[substitutions]]
 path = "scripts/"
@@ -67,6 +75,27 @@ replace = "$NESCIO_HOME/memory/"
 [[substitutions]]
 path = "projects/"
 phrase = "[a Claude Code-only location — not available on Codex; skip this step]"
+
+# Sentences that are true of Claude Code and false on Codex, applied in order after
+# the substitution pass: `source` is the exact text as it stands after substitution,
+# `replace` is what Codex gets (empty drops it), `charter` (a functional name; omit it
+# to apply to every emitted charter) limits the rewrite to one charter. A rewrite
+# whose source no longer appears prints a warning: the charter moved on, so update
+# or drop the entry. Bodies only, not descriptions.
+[[rewrites]]
+charter = "reviewer"
+source = "`Edit` and `NotebookEdit` are disabled outright so this can't happen by accident."
+replace = "On Claude Code `Edit` and `NotebookEdit` are disabled outright; Codex cannot disable them per agent, so not using them is on you."
+
+[[rewrites]]
+charter = "reviewer"
+source = " (the slug is a sanitized form of the repo's absolute path — derive it, don't guess it)"
+replace = ""
+
+[[rewrites]]
+charter = "explore"
+source = "You cannot create, modify, or delete files"
+replace = "You must not create, modify, or delete files (advisory on Codex: it cannot enforce this per agent)"
 
 # Provenance stamp, copied into every generated file's header.
 [verified_against]

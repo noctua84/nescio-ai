@@ -20,11 +20,15 @@ The translation, all driven by `harnesses/codex/mapping.toml`:
   (`CLAUDE_MODEL_TIERS`), the tier gives the Codex model (`[models]`). A tier
   with no model emits no `model` key, so Codex's own resolution applies.
 * **Substitution pass** — `[[substitutions]]` rewrites every `.claude/` path
-  class; a `.claude/` left afterwards is an error naming charter and line.
-* **Injected notes** — read-only charters (Claude `tools:` without `Edit`) get a
-  read-only instruction, and charters that mention the orchestrator get a note
-  that Codex has none. Both are instructions: Codex cannot enforce read-only
-  per agent, its sandbox comes from the parent session.
+  class; a `.claude` left afterwards is an error naming charter and line.
+* **Rewrites** — `[[rewrites]]` swaps exact sentences that are false on Codex
+  ("Edit is disabled outright") for a true one; a source that has vanished from
+  its charter is a warning, not an error.
+* **Injected notes** — read-only charters (no `Edit` in Claude `tools:`, or one in
+  `disallowedTools:`) get a read-only instruction, charters that mention the
+  orchestrator get a note that Codex has none, and charters whose paths now
+  use `$NESCIO_HOME` get a note saying what it is. Read-only is an instruction:
+  Codex cannot enforce it per agent, its sandbox comes from the parent session.
 * **Provenance** — `[verified_against]` is required and stamped into every file.
 
 Emitted keys are exactly `name`, `description`, `developer_instructions` and,
@@ -36,7 +40,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import json
 import re
 import sys
 import textwrap
@@ -47,8 +50,12 @@ from pathlib import Path
 # scripts/ on the path themselves), or collected under PYTHONPATH=scripts in CI.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _codex_toml import TIERS, GenerationError, MissingMapping, TomlEmitError  # noqa: E402
-from _codex_toml import document, load_mapping  # noqa: E402
+from _codex_charter import Charter, parse_charter  # noqa: E402
+from _codex_toml import LEFTOVER_CLAUDE, TIERS, GenerationError, MissingMapping  # noqa: E402
+from _codex_toml import Rewrite, TomlEmitError, document, load_mapping  # noqa: E402
+from _codex_translate import NESCIO_HOME, NESCIO_HOME_NOTE, ORCHESTRATOR_NOTE  # noqa: E402
+from _codex_translate import apply_rewrites, read_only_instruction, rewrite_warning  # noqa: E402
+from _codex_translate import translate  # noqa: E402
 from _crew_common import themed_name  # noqa: E402
 from _theme_common import detect_theme  # noqa: E402
 from render_tiers import TemplateError, stale_charters  # noqa: E402
@@ -74,22 +81,7 @@ CONTEXT_WINDOW_SUFFIX = "[1m]"  # as tests/test_agent_definitions.py::_base_mode
 
 DERIVED_INSTANCE = ("Codex generation runs from an upstream Nescio checkout; `harnesses/` "
                     "is not synced to derived instances")
-READ_ONLY = "Read-only: you must not modify, create or delete any file."
-READ_ONLY_REPORT = ("Read-only against existing files: you must not modify existing files; "
-                    "the only file you may create is the report your charter describes.")
-ORCHESTRATOR_NOTE = ("No orchestrator on Codex: where this charter refers to the orchestrator, "
-                     "that is the user, who drives the crew directly and plays any crew member "
-                     "this charter names that is not one of the Codex agents ({agents}).")
-
 _ORCHESTRATOR_RE = re.compile("orchestrator", re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class Charter:
-    path: Path
-    fields: dict[str, str]
-    body: str
-    body_line: int  # source line number of the body's first line
 
 
 @dataclass(frozen=True)
@@ -98,62 +90,7 @@ class Emitted:
     tier: str
     model: str | None
     text: str
-
-
-# --- reading ---------------------------------------------------------------
-
-def _scalar(raw: str, where: str) -> str:
-    """A one-line YAML scalar: double-quoted, single-quoted or plain."""
-    if raw.startswith('"'):
-        try:
-            value = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise GenerationError(f"{where}: cannot read double-quoted value ({exc})") from exc
-        if not isinstance(value, str):
-            raise GenerationError(f"{where}: not a string")
-        return value
-    if raw.startswith("'"):
-        if len(raw) < 2 or not raw.endswith("'"):
-            raise GenerationError(f"{where}: unterminated single-quoted value")
-        return raw[1:-1].replace("''", "'")
-    if raw[:1] in ("|", ">", "[", "{"):
-        raise GenerationError(f"{where}: only one-line scalar values are supported here")
-    return raw.split(" #", 1)[0].rstrip()
-
-
-def parse_charter(path: Path, used: tuple[str, ...] = ("name", "description", "model", "tools")
-                  ) -> Charter:
-    """Frontmatter fields named in `used`, plus the body.
-
-    Comment lines, blank lines and keys the generator does not use (`effort`,
-    `autoCompactWindow`, ...) are tolerated, including indented continuation
-    lines under an unused key. A used key must be a one-line scalar.
-    """
-    text = path.read_text(encoding="utf-8").removeprefix("\ufeff").replace("\r\n", "\n")
-    lines = text.split("\n")
-    if lines[0] != "---" or "---" not in lines[1:]:
-        raise GenerationError(f"agents/{path.name}: no `---` frontmatter block")
-    close = lines.index("---", 1)
-    fields: dict[str, str] = {}
-    current = None
-    for number, line in enumerate(lines[1:close], start=2):
-        where = f"agents/{path.name} line {number}"
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if line[0] in " \t":
-            if current in used:
-                raise GenerationError(f"{where}: `{current}` must be a one-line value")
-            continue
-        key, sep, value = line.partition(":")
-        if not sep or not key.strip() or key != key.strip():
-            raise GenerationError(f"{where}: cannot read frontmatter line {line!r}")
-        current = key
-        if key in used:
-            fields[key] = _scalar(value.strip(), where)
-    first = close + 1  # index of the body's first non-blank line
-    while first < len(lines) and not lines[first].strip():
-        first += 1
-    return Charter(path, fields, "\n".join(lines[first:]).rstrip("\n") + "\n", first + 1)
+    missing: tuple[Rewrite, ...] = ()  # rewrites whose source was not in this charter
 
 
 def _theme_of(agents_dir: Path) -> str:
@@ -173,36 +110,8 @@ def claude_tier(model: str | None, where: str) -> str:
     return CLAUDE_MODEL_TIERS[base]
 
 
-def substitute(text: str, substitutions: list[tuple[re.Pattern, str]]) -> str:
-    for pattern, replacement in substitutions:
-        text = pattern.sub(lambda _m, r=replacement: r, text)
-    return text
-
-
-def _translated(text: str, first_line: int, where: str, subs: list) -> str:
-    out = []
-    for offset, line in enumerate(text.split("\n")):
-        new = substitute(line, subs)
-        if ".claude/" in new:
-            raise GenerationError(
-                f"{where} line {first_line + offset}: unmapped `.claude/` path — add a "
-                f"[[substitutions]] entry to harnesses/codex/mapping.toml: {line.strip()}")
-        out.append(new)
-    return "\n".join(out)
-
-
-def read_only_instruction(tools: str | None) -> str | None:
-    """The injected instruction for a charter whose Claude tools lack `Edit`."""
-    if tools is None:  # no `tools:` line: Claude grants every tool
-        return None
-    names = {name.strip() for name in tools.split(",")}
-    if "Edit" in names:
-        return None
-    return READ_ONLY_REPORT if "Write" in names else READ_ONLY
-
-
 def render(charter: Charter, mapping: dict, models: dict[str, str],
-           codex_agents: list[str]) -> Emitted:
+           codex_agents: list[str], rewrites: list[Rewrite] | tuple = ()) -> Emitted:
     source = f"agents/{charter.path.name}"
     fields = charter.fields
     name = fields.get("name")
@@ -213,15 +122,18 @@ def render(charter: Charter, mapping: dict, models: dict[str, str],
     tier = claude_tier(fields.get("model"), source)
     model = models.get(tier)
     subs = mapping["substitutions"]
-    description = _translated(fields["description"], 1, f"{source} description", subs)
-    body = _translated(charter.body, charter.body_line, source, subs)
+    description = translate(fields["description"], 1, f"{source} description", subs)
+    body = translate(charter.body, charter.body_line, source, subs)
+    body, missing = apply_rewrites(body, list(rewrites))
 
     preamble = []
-    read_only = read_only_instruction(fields.get("tools"))
+    read_only = read_only_instruction(fields.get("tools"), fields.get("disallowedTools"))
     if read_only:
         preamble.append(read_only)
     if _ORCHESTRATOR_RE.search(charter.body):
         preamble.append(ORCHESTRATOR_NOTE.format(agents=", ".join(codex_agents)))
+    if NESCIO_HOME in description or NESCIO_HOME in body:
+        preamble.append(NESCIO_HOME_NOTE)
     instructions = "\n\n".join(preamble + [body])
 
     stamp = mapping["stamp"]
@@ -236,6 +148,8 @@ def render(charter: Charter, mapping: dict, models: dict[str, str],
         "Claude tools, for provenance only (Codex agent files have no tool-permission key):",
         f"  {fields.get('tools') or '(no tools line: every tool)'}",
     ]
+    if fields.get("disallowedTools"):
+        header.append(f"  disallowedTools: {fields['disallowedTools']}")
     if read_only:
         header += ["Read-only is advisory: Codex cannot enforce it per agent; the sandbox",
                    "comes from the parent session."]
@@ -252,14 +166,14 @@ def render(charter: Charter, mapping: dict, models: dict[str, str],
         text = document(header, values)
     except TomlEmitError as exc:
         raise GenerationError(f"{source}: {exc}") from exc
-    if ".claude/" in text:
-        raise GenerationError(f"{source}: `.claude/` survived into the output")
-    return Emitted(name, tier, model, text)
+    if LEFTOVER_CLAUDE.search(text):
+        raise GenerationError(f"{source}: `.claude` survived into the output")
+    return Emitted(name, tier, model, text, tuple(missing))
 
 
 def build(agents_dir: Path, mapping: dict, overrides: dict[str, str | None]) -> dict:
     """Render the subset: {"emitted": [Emitted], "excluded": [(name, reason)],
-    "unclassified": [names]}. Raises GenerationError on anything it refuses."""
+    "unclassified": [names], "warnings": [str]}. Raises GenerationError on anything it refuses."""
     template = agents_dir / "_src" / "tiers.md.tmpl"
     try:
         stale = stale_charters(agents_dir, template)
@@ -294,9 +208,27 @@ def build(agents_dir: Path, mapping: dict, overrides: dict[str, str | None]) -> 
     unclassified = sorted(p.stem for p in agents_dir.glob("*.md") if p.stem not in classified)
 
     codex_agents = sorted(emit)
-    emitted = [render(parse_charter(agents_dir / f"{name}.md"), mapping, models, codex_agents)
+    rewrites = mapping["rewrites"]
+    emitted = [render(parse_charter(agents_dir / f"{name}.md"), mapping, models, codex_agents,
+                      [r for r in rewrites if r.charter is None
+                       or themed_name(r.charter, theme) == name])
                for name in codex_agents]
-    return {"emitted": emitted, "excluded": excluded, "unclassified": unclassified}
+    return {"emitted": emitted, "excluded": excluded, "unclassified": unclassified,
+            "warnings": _rewrite_warnings(rewrites, emitted, theme)}
+
+
+def _rewrite_warnings(rewrites: list[Rewrite], emitted: list[Emitted], theme: str) -> list[str]:
+    """One warning per rewrite that matched nowhere it was meant to."""
+    warnings = []
+    for rewrite in rewrites:
+        scope = [e for e in emitted
+                 if rewrite.charter is None or e.name == themed_name(rewrite.charter, theme)]
+        if not scope:
+            warnings.append(f"[[rewrites]] names charter {rewrite.charter!r}, which is not in "
+                            f"[emit]: {rewrite.source[:70]!r}")
+        elif all(rewrite in e.missing for e in scope):
+            warnings.append(rewrite_warning(rewrite, rewrite.charter or "any emitted charter"))
+    return warnings
 
 
 # --- CLI -------------------------------------------------------------------
@@ -363,6 +295,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in result["unclassified"]:
         print(f"warning: agents/{name}.md is in neither [emit] nor [exclude] in "
               f"{args.mapping.name} — classify it", file=sys.stderr)
+    for warning in result["warnings"]:
+        print(f"warning: {warning}", file=sys.stderr)
     if args.check:
         return _check(result["emitted"], args.out)
     if args.dry_run:
