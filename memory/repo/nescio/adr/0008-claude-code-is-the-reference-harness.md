@@ -187,7 +187,11 @@ There are two kinds of hook, and they warrant different treatment:
 - **`hooks/check_file_guard.py` is a real guardrail.** It is a PreToolUse hook
   that denies the CI-gate agent `qa-guard` edits to the files that define the
   checks. That is exactly why Decision 3 excludes `qa-guard`. Its charter is not
-  shipped unguarded, so nothing emitted for Codex loses protection.
+  shipped unguarded, so nothing emitted for Codex loses protection. *(Note
+  2026-12-16: a second guardrail has since landed. `hooks/planner_spawn_guard.py`
+  is a PreToolUse hook that denies `planner` spawning any subagent except
+  `explore` and `librarian`. `planner` is excluded from the Codex set too, so the
+  same reasoning holds.)*
 
 Porting hooks is out of scope. Each harness has its own hook events and session
 format, and the transcript parsing would need re-deriving per harness. The

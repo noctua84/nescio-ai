@@ -127,8 +127,10 @@ Each is listed with the reason from `mapping.toml`:
 
 - **Hooks.** The learning-loop and nudge hooks read Claude Code's hook input and
   session transcripts; without them the crew loses learning cadence, not safety.
-  The one guardrail hook, `check_file_guard`, protects `qa-guard`'s file boundary —
-  and `qa-guard` is not emitted, so nothing here loses protection.
+  The two guardrail hooks are `check_file_guard`, which protects `qa-guard`'s file
+  boundary, and `planner_spawn_guard`, which limits `planner` to spawning `explore`
+  and `librarian`. Neither `qa-guard` nor `planner` is emitted, so nothing here
+  loses protection.
 - **Dispatch.** The orchestrator's `Agent()` calls have no Codex equivalent. Codex
   spawns subagents from natural-language requests; it documents no structured
   dispatch call.

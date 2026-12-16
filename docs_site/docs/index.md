@@ -123,6 +123,7 @@ A portable, version-controlled configuration for
 memory that grows from finished work, and a learning loop. `install.py`
 symlinks `agents/`, `skills/`, `memory/`, `commands/`, `hooks/` and `scripts/`
 into `~/.claude`, then asks how to handle `settings.json` and `CLAUDE.md`.
+Working in another harness? See [Using Nescio outside Claude Code](outside-claude-code.md).
 
 Two things it does that most agent setups do not:
 
