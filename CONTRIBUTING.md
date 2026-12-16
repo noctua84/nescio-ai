@@ -34,7 +34,7 @@ and it is **a courtesy, not a gate**.
    `CODE_WRITERS` for an agent that edits production code, `BOUNDED_WRITERS` for
    one whose charter limits it to tests or docs, `WRITE_BOUNDED` for one barred
    from `Edit` but holding `Write` for a single named purpose.
-3. **Optionally route it in `AGENT_GROUPS` in `docs_site/gen_catalog.py`.** That
+3. **Optionally route it in `AGENT_GROUPS` in `docs_site/catalog_groups.py`.** That
    table is a routing table, not a roster — pick the lifecycle bucket the agent
    belongs in. **Skip it and nothing breaks.** The generator is lenient: an
    unrouted agent still renders on the docs site, under an "Other" heading, with

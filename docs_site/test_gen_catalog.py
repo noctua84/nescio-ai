@@ -16,6 +16,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import catalog_groups
+import catalog_render
 import gen_catalog
 from gen_catalog import CatalogError
 
@@ -142,7 +144,7 @@ def _make_repo(root: Path, agents: dict[str, str], skills: dict[str, str]) -> Pa
 #:
 #: This used to live in `gen_catalog.THEME_HINT`, appended to a `CatalogError`
 #: raised by the generator. The generator no longer refuses an unrouted agent
-#: (see the leniency note in gen_catalog.py), so the hint moved here with the
+#: (see the leniency note in catalog_groups.py), so the hint moved here with the
 #: assertion that needs it rather than staying behind as a constant nothing in
 #: the module used.
 THEME_HINT = (
@@ -183,7 +185,7 @@ def roster_failure_message(unrouted: set[str], phantom: set[str]) -> str:
     return (
         "AGENT_GROUPS must list exactly the agents in agents/ -- no more, no "
         "fewer. " + "; ".join(problems) + ". Add the missing bucket entry (or "
-        "drop the stale one) in docs_site/gen_catalog.py, then rerun "
+        "drop the stale one) in docs_site/catalog_groups.py, then rerun "
         "`python docs_site/gen_catalog.py`. " + THEME_HINT
     )
 
@@ -379,7 +381,7 @@ class TestGrouping(FixtureRepoMixin):
         Was `test_unrouted_agent_is_fatal`, which asserted a `CatalogError`.
         Refusing here meant an agent nobody routed failed the docs deploy --
         strictly worse than an untidy bucket on a site that still ships. See
-        the leniency note above AGENT_GROUPS in gen_catalog.py.
+        the leniency note above AGENT_GROUPS in catalog_groups.py.
 
         The strict promise did not disappear; it moved to
         TestAgainstTheRealRepo.test_agent_groups_routes_exactly_the_roster,
@@ -425,7 +427,7 @@ class TestThemedRosterIsRefused(unittest.TestCase):
 
     THE GENERATOR NO LONGER REFUSES A THEMED TREE. It renders the aliases under
     'Other' and warns, which is how the site stays deployable -- see the
-    leniency note above AGENT_GROUPS in gen_catalog.py. That makes the
+    leniency note above AGENT_GROUPS in catalog_groups.py. That makes the
     assertions below the only thing between a themed checkout and philosopher
     names on the public site, so they are made directly against AGENT_GROUPS
     rather than through a build that raises.
@@ -551,7 +553,7 @@ class TestCountGuard(FixtureRepoMixin):
 
     def test_fires_when_a_definition_never_reaches_the_page(self) -> None:
         """The core guarantee: a file on disk that vanished during rendering."""
-        original = gen_catalog._group
+        original = catalog_render._group
 
         # Signature tracks `_group`'s. It carried a `strict=` keyword while
         # agent grouping was fatal; that parameter is gone, and a stub still
@@ -563,8 +565,11 @@ class TestCountGuard(FixtureRepoMixin):
             grouped[0] = (title, bucket[1:])
             return grouped, warnings
 
-        gen_catalog._group = dropping_group
-        self.addCleanup(setattr, gen_catalog, "_group", original)
+        # render_agents looks `_group` up in catalog_render's namespace, so
+        # that is the one to patch -- patching the gen_catalog re-export would
+        # leave the renderer calling the original.
+        catalog_render._group = dropping_group
+        self.addCleanup(setattr, catalog_render, "_group", original)
 
         with self.assertRaises(CatalogError) as ctx:
             gen_catalog.build_pages(self.repo)
@@ -584,10 +589,16 @@ class TestCountGuard(FixtureRepoMixin):
         self.assertEqual(after["skills"], before["skills"] + 1)
 
     def test_no_hardcoded_counts_in_the_generator(self) -> None:
-        source = Path(gen_catalog.__file__).read_text(encoding="utf-8")
         # The plan's "no magic 10/33" rule. Docstring prose may mention them.
+        # The rendering and the routing tables moved out of gen_catalog.py, so
+        # the rule has to cover those modules too.
         code = "\n".join(
-            line for line in source.splitlines() if not line.lstrip().startswith("#")
+            line
+            for module in (gen_catalog, catalog_render, catalog_groups)
+            for line in Path(module.__file__)
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if not line.lstrip().startswith("#")
         )
         for magic in ("== 10", "== 33", "!= 10", "!= 33"):
             self.assertNotIn(magic, code)
