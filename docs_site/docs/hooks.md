@@ -1,9 +1,16 @@
 # Hooks
 
-Two hooks, both wired into `~/.claude/settings.json` by `install.py`. Both are
-observational — they describe what happened, never what should happen next —
-and neither blocks a turn or judges it. This page describes what each one
-writes, how long it stays, and how to turn it off.
+Four hooks, all wired into `~/.claude/settings.json` by `install.py`. They
+come in two kinds:
+
+- **Observational** — the `Stop` and `SessionStart` hooks describe what
+  happened, never what should happen next, and never block a turn or judge it.
+- **Guardrails** — two `PreToolUse` hooks deny one specific agent's tool call
+  before it runs, turning a rule its charter states into enforcement. Every
+  other agent passes straight through.
+
+This page describes what each one does or writes, how long its data stays, and
+how to turn it off.
 
 ## Stop — `record_stop.py`
 
@@ -95,6 +102,48 @@ Set `CLAUDE_DREAM_NUDGE=0` to silence only the dream reminder. To
 stop the hook firing at all, remove the `SessionStart` entry that
 `install.py` wrote into `~/.claude/settings.json`.
 
+## PreToolUse — `check_file_guard.py`
+
+Guards the CI-gate agent, `qa-guard` (`cato` under the philosopher theme).
+Its charter says it may never edit or create the files that define the checks;
+this hook enforces that by denying the tool call. It is wired with the matcher
+`Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell`, so read-only tools never
+pay for it, and it returns at once for any agent other than `qa-guard`.
+
+Protected are CI workflows under `.github/workflows/`, `azure-pipelines.yml`,
+`.gitlab-ci.yml`, `.pre-commit-config.yaml`, `conftest.py`, linter, type-checker
+and test-runner config (`pytest.ini`, `ruff.toml`, `.flake8`, `mypy.ini`,
+`setup.cfg`, `tox.ini`, `.pylintrc`, `.coveragerc`), any `Makefile`, the
+`[tool.*]` tables of `pyproject.toml`, and the `scripts` object of
+`package.json`. Creating a new file of a protected name is denied as well.
+
+File tools are judged exactly: for `pyproject.toml` and `package.json` the edit
+is simulated, so a change to `[project]` passes while a change under
+`[tool.ruff]` is denied. Shell commands are judged best-effort: known write
+forms are parsed for their targets, and any other command that mentions a
+protected file is denied unless its command word is on a read-only allowlist.
+This is a **tripwire, not a sandbox** — variables, globs and indirection can get
+past it, and the orchestrator's `git status --porcelain` audit after the agent
+returns is the backstop.
+
+## PreToolUse — `planner_spawn_guard.py`
+
+Guards the planner, `planner` (`plato` under the philosopher theme). Its
+charter allows it to spawn only `explore` and `librarian`, but Claude Code
+honours that allowlist only when the planner runs as the main thread, not as a
+subagent. This hook enforces it in both cases. It is wired with the matcher
+`Agent`, so it fires only on subagent spawns, and it allows a spawn only when
+`subagent_type` names `explore` or `librarian`. A missing or blank
+`subagent_type` would fall back to a general-purpose agent, so it is denied.
+
+### Failure mode and disabling the guards
+
+Both guards are synchronous and wired with `onFailure: "block"` and a 10-second
+`timeout`. They fail **closed**: an internal error or malformed input exits 2,
+which blocks the tool call, so a broken guard stops calls rather than silently
+waving them through. To remove either guard, delete its `PreToolUse` entry
+that `install.py` wrote into `~/.claude/settings.json`.
+
 ## Where the data lives
 
 | What | Path | Synced? | Retention |
@@ -108,5 +157,7 @@ stop the hook firing at all, remove the `SessionStart` entry that
 
 - [`hooks/record_stop.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/record_stop.py)
 - [`hooks/harvest_nudge.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/harvest_nudge.py)
-- [`install.py`](https://github.com/noctua84/nescio-ai/blob/main/install.py) — wires both hooks into `~/.claude/settings.json`
+- [`hooks/check_file_guard.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/check_file_guard.py)
+- [`hooks/planner_spawn_guard.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/planner_spawn_guard.py)
+- [`install.py`](https://github.com/noctua84/nescio-ai/blob/main/install.py) — wires all four hooks into `~/.claude/settings.json`
 - [Commands](commands.md#harvest-memory) — the `/harvest-memory` command that reads this trail
