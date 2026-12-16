@@ -7,8 +7,9 @@ by Claude Code and `CLAUDE.md` does not import it.
 ## What this repo is
 
 NescioAI is a portable, version-controlled agent crew **for Claude Code**:
-`agents/*.md` charters, `skills/*/SKILL.md`, `hooks/` (the learning loop and a PreToolUse guard for
-the CI-gate agent), and `memory/`. **Claude Code is the reference harness** and the only one with
+`agents/*.md` charters, `skills/*/SKILL.md`, `hooks/` (the learning loop and two
+PreToolUse guards: `check_file_guard.py` for `qa-guard`, `planner_spawn_guard.py`
+for `planner`), and `memory/`. **Claude Code is the reference harness** and the only one with
 first-class support. If you are an agent running under a different harness
 (Codex CLI, OpenCode, etc.), you can still work on this *repository's own
 source* — read, edit Python and Markdown, run the test suite — but you are not
@@ -31,8 +32,9 @@ Claude Code's dispatch model.
 - Package/run with `uv`.
 - Tests are `unittest`, run with:
   `PYTHONPATH=scripts python -m unittest discover -s tests -v`
-  (there is a second root, `docs_site/`, that this command does not reach —
-  see `CONTRIBUTING.md`).
+  There are three more roots this command does not reach: `docs_site/`, `brand/`
+  and `harnesses/` (`python -m unittest discover -s <root> -v`; `harnesses/`
+  holds the Codex generator parity tests). See `CONTRIBUTING.md`.
 - Conventional commit messages (`feat` / `fix` / `chore` / `docs` / `refactor`).
 - Branch for changes; never commit straight to the default branch.
 - ADRs live in `memory/repo/nescio/adr/`, indexed by `scripts/wiki_index.py`.

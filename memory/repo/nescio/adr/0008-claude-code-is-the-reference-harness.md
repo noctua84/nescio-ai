@@ -25,7 +25,9 @@ pattern recorded there.
 
 **Leaves these unchanged:** `agents/` (charters, model IDs, tool names, the
 `agents/_src/` template), `install.py`, `settings.json`, `hooks/`,
-`github-action/`, root `CLAUDE.md`, and the required `tests` CI job.
+`github-action/`, root `CLAUDE.md`, and the required `tests` CI job's gate
+behaviour: that job runs only hermetic generator tests, which do not read the
+real charters or `mapping.toml`, so a charter or mapping edit cannot red it.
 
 ## Context
 
@@ -328,9 +330,10 @@ quietly route around it.
 of what does not transfer. They can read the artefacts on GitHub without
 running anything. Claude Code users and contributors see no change: `agents/`,
 `install.py`, the hooks and the required CI gate are untouched. Every known way
-an emitted file could be wrong fails at generation time. That covers stale
-renders, unmapped paths, unclassified charters, unknown model IDs and a missing
-stamp.
+an emitted file could be wrong is caught by the generator or the parity test.
+Unmapped paths, unknown model IDs and a missing stamp fail at generation time;
+stale renders fail `gen_codex_agents.py --check`; an unclassified charter makes
+the generator warn (exit 0) and fails the `harnesses/` parity test.
 
 **Negative: the mirror can lag.** This is Decision 7's accepted cost. A
 contributor who edits a charter and does not regenerate leaves stale Codex

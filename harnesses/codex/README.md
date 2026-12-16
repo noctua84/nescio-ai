@@ -161,27 +161,28 @@ tried here):
 1. **Research.** Ask `explore` where things live in the code, and `librarian` for
    what an external library's documentation says. Both are read-only, and running
    several in parallel is fine.
-2. **Pick the builder tier that matches the task.** `builder-simple` when the
+2. **Challenge the plan.** For high-stakes work, once you have a plan, ask `critic`
+   to attack it before any code is written: it returns ranked challenges and a
+   verdict.
+3. **Pick the builder tier that matches the task.** `builder-simple` when the
    pattern to copy is already named and there is no decision to make;
    `builder-standard` when one or two local decisions are needed; `builder` for
    architectural decisions or cross-system impact. Give the builder one scoped task
    and the facts `explore` and `librarian` found — a builder reports back as
    COMPLETE, PARTIAL or BLOCKED, and a BLOCKED report names the decision you have
    to take.
-3. **Review.** Ask `reviewer` to audit the change. It files a dated report
+4. **Review.** Ask `reviewer` to audit the change. It files a dated report
    (by default under `docs/reports/`) and does not touch the code.
-4. **Challenge.** For high-stakes work, ask `critic` to attack the plan or the
-   result: it returns ranked challenges and a verdict.
 
 Worked example — adding a `--json` flag to a report command:
 
 1. "Spawn `explore` to find where the `report` command parses its arguments and
    prints its output, and which tests cover it." It lists the files and the test
    that pins the current output.
-2. The change is one new flag following an existing flag's pattern, so you pick
+2. Optionally, "Spawn `critic` to challenge the plan to add a flag instead of a
+   new subcommand" before any code is written.
+3. The change is one new flag following an existing flag's pattern, so you pick
    `builder-standard`: "Spawn `builder-standard` to add `--json` to `report`,
    following how `--format` is parsed in the file `explore` found, with a test."
-3. "Spawn `reviewer` to audit the diff for regressions in the default output." It
+4. "Spawn `reviewer` to audit the diff for regressions in the default output." It
    writes `docs/reports/<date>-report-json.md`.
-4. Optionally, "Spawn `critic` to challenge the decision to add a flag instead of
-   a new subcommand" before you merge.
