@@ -143,9 +143,11 @@ deviation and must not be deleted wholesale by `--fix`.
 - **Stack skills — pilot.** Framework knowledge delivered as skills that builders
   read on demand, rather than as framework-specific agents. The orchestrator
   detects the stack and names matching skills in its Discovery Brief. First:
-  `python-fastapi`, not yet evaluated on real repositories.
-- **Re-verify `python-fastapi` against current releases — due 2027-02.** Its
-  version facts were verified as of 2026-11-12 and go stale as the libraries
+  `python-fastapi`, evaluated on fixtures (2 rounds, 14 runs): a measurable
+  benefit only on silent, post-training traps; loud breakage is already caught
+  by the builder's own verify loop.
+- **Re-verify `python-fastapi` against current releases — due 2027-03.** Its
+  version facts were verified as of 2026-12-16 and go stale as the libraries
   it names release.
 
 ---
