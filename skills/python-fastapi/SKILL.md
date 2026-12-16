@@ -68,7 +68,7 @@ Read the **silent traps** first: neither the build nor your own tests will flag
 them, so only this page can.
 
 - `httpx2` looks unused but is not: Starlette's `TestClient` imports it first.
-- `orm_mode` in Pydantic v2 is **ignored** with only a `UserWarning`.
+- Five Pydantic v1 config keys are **ignored** with only a `UserWarning`, so the setting is never applied: `orm_mode`, `allow_population_by_field_name`, `schema_extra`, `validate_all`, `allow_mutation`.
 - SQLAlchemy 2.1.9 / 2.1.10 changed defaults and ORM bulk results without an error.
 
 ### Pydantic v1 to v2
@@ -79,21 +79,23 @@ code kept on purpose: leave it, and do not mix it into FastAPI models. Support
 for v1, including the `pydantic.v1` namespace, **ends after pydantic 1.10.27**,
 the last v1 release. (pydantic.dev/docs/validation/latest/get-started/migration/)
 
-Status is what pydantic 2.14.4 does with the v1 spelling. **Most v1 spellings
-still work and only warn** (`PydanticDeprecatedSince20`): that is not a defect, so
-do not migrate them unasked (rule 3). Two raise. One is **silent**:
-`orm_mode` is ignored, `from_attributes` stays unset, and the only signal is a
-`UserWarning` ("orm_mode has been renamed to from_attributes"). The setting is
-never applied, so in a model you write or touch use `from_attributes`.
+Status is what pydantic 2.14.4 does with the v1 spelling. The v1 methods and
+decorators marked "works, warns" in the table still work and emit a deprecation
+warning (`PydanticDeprecatedSince20`): that is not a defect, so do not migrate them
+unasked (rule 3). Two raise. Five v1 config keys are **silent**: each is ignored
+with only a `UserWarning` ("Valid config keys have changed in V2"), so the setting
+is never applied. They are `orm_mode`, `allow_population_by_field_name`,
+`schema_extra`, `validate_all` and `allow_mutation`. In a model you write or touch,
+use the v2 name from the table.
 
 | v1 | v2 | At 2.14.4 |
 |---|---|---|
 | `class Config:` | `model_config = ConfigDict(...)` | works, warns |
 | `orm_mode` | `from_attributes` | **IGNORED, UserWarning only** |
-| `allow_population_by_field_name` | `populate_by_name` | not verified |
-| `schema_extra` | `json_schema_extra` | not verified |
-| `validate_all` | `validate_default` | not verified |
-| `allow_mutation = False` | `frozen=True` | not verified |
+| `allow_population_by_field_name` | `populate_by_name` | **IGNORED, UserWarning only**: populating by field name raises `ValidationError` |
+| `schema_extra` | `json_schema_extra` | **IGNORED, UserWarning only**: example absent from `model_json_schema()` |
+| `validate_all` | `validate_default` | **IGNORED, UserWarning only**: invalid default not validated |
+| `allow_mutation = False` | `frozen=True` | **IGNORED, UserWarning only**: field assignment still succeeds |
 | `.dict()` / `.json()` | `model_dump()` / `model_dump_json()` | works, warns |
 | `.copy()` | `model_copy()` | works, warns |
 | `.construct()` | `model_construct()` | not verified |
@@ -121,7 +123,7 @@ never applied, so in a model you write or touch use `from_attributes`.
 |---|---|---|---|
 | >=0.89.0 | A return annotation acts as the response model. Both given: `response_model=` wins. | Use `response_model=` when the returned object is not the declared type; `response_model=None` for non-Pydantic annotations such as `Response \| dict`. | /tutorial/response-model/ |
 | deprecated, still present in 0.162.5 and 0.168.1 | `@app.on_event("startup"/"shutdown")` and `APIRouter.on_event` are `@deprecated` ("use lifespan dependencies instead"). If `lifespan=` is passed, `on_event` handlers are **not called**. | `FastAPI(lifespan=...)` with `@asynccontextmanager` is still supported; never mix it with `on_event`. In existing code that uses `on_event`, leave it. | /advanced/events/ |
-| 0.166+ | Lifespan dependencies: `Depends(fn, scope="lifespan")` runs once at startup, its `yield` cleanup at shutdown. It requires `use_cache=True`. | For new startup/shutdown code prefer this; app-wide: `FastAPI(dependencies=[Depends(fn, scope="lifespan")])`. Tests: see "Testing". | github.com/fastapi/fastapi/releases |
+| 0.166+ | Lifespan dependencies: `Depends(fn, scope="lifespan")` runs once at startup, its `yield` cleanup at shutdown. It requires `use_cache=True`. | `on_event` is deprecated and its message points to lifespan dependencies; `FastAPI(lifespan=...)` remains supported. Both are fine: follow the repo's existing choice. App-wide form: `FastAPI(dependencies=[Depends(fn, scope="lifespan")])`. Tests: see "Testing". | github.com/fastapi/fastapi/releases |
 | 0.110+ | In a `yield` dependency, an exception that is caught and not re-raised is not forwarded to exception handlers. | Re-raise. Use `try/finally`; one `yield` per dependency. | /tutorial/dependencies/dependencies-with-yield/ |
 | <0.106 / 0.106-0.117 / 0.118+ | Yield-dependency exit code runs: after the response (<0.106); **before** the response (0.106-0.117); after the response again (0.118+). | Check the pin before relying on session state at teardown or on response-time behaviour. | /advanced/advanced-dependencies/ |
 | 0.121+ | `Depends(scope="function")` makes the dependency exit before the response is sent; `"request"` (the default) exits after it. | Use `"function"` only when the exit must precede the response. | /advanced/advanced-dependencies/ |
@@ -226,7 +228,7 @@ working convention, follow the repo.
 | Area | Default | Source |
 |---|---|---|
 | Dependencies | `Annotated` form: `db: Annotated[Session, Depends(get_db)]`. | /tutorial/dependencies/ |
-| Startup/shutdown | Not `on_event`. On 0.166+ prefer lifespan dependencies (`Depends(fn, scope="lifespan")`, app-wide via `FastAPI(dependencies=[...])`); `FastAPI(lifespan=...)` with `@asynccontextmanager` is still supported and skips `on_event` handlers. | /advanced/events/, github.com/fastapi/fastapi/releases |
+| Startup/shutdown | Not `on_event`: it is deprecated, and its message points to lifespan dependencies (0.166+). `FastAPI(lifespan=...)` with `@asynccontextmanager` also remains supported and skips `on_event` handlers. Both are fine; follow the repo's existing choice. Lifespan dependencies: `Depends(fn, scope="lifespan")`, app-wide via `FastAPI(dependencies=[...])`. | /advanced/events/, github.com/fastapi/fastapi/releases |
 | Settings | `pydantic_settings.BaseSettings` with `SettingsConfigDict(env_file=".env")`; `@lru_cache def get_settings()`; consume as `Annotated[Settings, Depends(get_settings)]`; override in tests via `dependency_overrides`. | /advanced/settings/ |
 | Layout | `APIRouter(prefix=..., tags=..., dependencies=..., responses=...)` and `app.include_router(...)`. `prefix` must not end with `/`. | /tutorial/bigger-applications/ |
 | Errors | `@app.exception_handler(...)` on a FastAPI app is valid. To override HTTP errors register `starlette.exceptions.HTTPException`; `RequestValidationError` comes from `fastapi.exceptions`. | /tutorial/handling-errors/ |
@@ -240,7 +242,7 @@ working convention, follow the repo.
 |---|---|---|
 | Sync tests | `from fastapi.testclient import TestClient`; `client = TestClient(app)`. | FastAPI docs, testing tutorial |
 | Lifespan in tests | Write lifespan-dependent tests as **sync** tests: `TestClient(app)` runs lifespan (and lifespan dependencies) **only** inside `with TestClient(app) as client:`. Set `dependency_overrides` **before** entering the block and remove them in a `finally`. | Starlette docs, /advanced/testing-lifespan |
-| Async tests | `@pytest.mark.anyio`; `from httpx import ASGITransport, AsyncClient` (as the official docs do; `httpx2` exports `ASGITransport` too); `AsyncClient(transport=ASGITransport(app=app), base_url="http://test")`. `ASGITransport(app=app)` does **not** run startup/shutdown. If an async test needs lifespan, the official recipe is asgi-lifespan: `async with LifespanManager(app) as manager:` then `ASGITransport(app=manager.app)`. `AsyncClient(app=...)` no longer exists (httpx >=0.28.0). | /advanced/async-tests/ |
+| Async tests | `@pytest.mark.anyio`; `from httpx import ASGITransport, AsyncClient` (as the official docs do; `httpx2` exports `ASGITransport` too); `AsyncClient(transport=ASGITransport(app=app), base_url="http://test")`. `ASGITransport(app=app)` does **not** run startup/shutdown. If an async test needs lifespan, the official recipe is asgi-lifespan: `async with LifespanManager(app) as manager:` then `ASGITransport(app=manager.app)`. `asgi-lifespan` is a separate package, not a FastAPI dependency, so it is a new test dependency. `AsyncClient(app=...)` no longer exists (httpx >=0.28.0). | /advanced/async-tests/ |
 | Overriding dependencies | `app.dependency_overrides[original_func] = replacement`. The key is the **original function object**. Clear afterwards (`app.dependency_overrides.clear()`), in a fixture's teardown. | FastAPI docs, testing dependencies |
 | Async test runner | Use **either** `anyio` markers **or** `pytest-asyncio`, not both in one suite. With pytest-asyncio (strict by default since 0.19.0): `@pytest_asyncio.fixture` or `asyncio_mode="auto"`; on 1.x `loop_scope=` replaces the removed `event_loop` fixture. Follow what the repo already uses. | pytest-asyncio changelog |
 | TestClient backend | Starlette `TestClient` prefers `httpx2`, falls back to `httpx` with a `StarletteDeprecationWarning`. Caution (inferred, untested): a project with `filterwarnings = error` and only `httpx` installed could fail on that warning. Check before changing dependencies or warning filters. | Starlette release notes |

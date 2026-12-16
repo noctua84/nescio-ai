@@ -145,7 +145,8 @@ deviation and must not be deleted wholesale by `--fix`.
   detects the stack and names matching skills in its Discovery Brief. First:
   `python-fastapi`, evaluated on fixtures (2 rounds, 14 runs): a measurable
   benefit only on silent, post-training traps; loud breakage is already caught
-  by the builder's own verify loop.
+  by the builder's own verify loop. No marker yet defines what counts as a stack
+  skill; that is to be decided before a second one is added.
 - **Re-verify `python-fastapi` against current releases — due 2027-03.** Its
   version facts were verified as of 2026-12-16 and go stale as the libraries
   it names release.
