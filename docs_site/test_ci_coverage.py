@@ -135,6 +135,7 @@ _GATES_PULL_REQUESTS = {
     "tests": True,
     "brand": False,
     "docs_site": False,
+    "harnesses": False,
 }
 
 
