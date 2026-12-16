@@ -95,7 +95,7 @@ dispatch it in parallel with `explore`, in a single message.
 **Stack signals.** Ask `explore` to also report them: manifest files
 (`pyproject.toml`, `requirements*.txt`, `uv.lock`, `package.json`, …), framework
 imports, and the **exact pinned versions** — the minor version matters for 0.x
-packages (FastAPI's breaking changes land at 0.160 and 0.162). Detection reports
+packages (a minor bump can carry breaking changes). Detection reports
 facts. It never imposes a stack, never prompts an upgrade, and `none` is the
 normal answer.
 
