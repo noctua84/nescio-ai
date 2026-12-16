@@ -97,7 +97,7 @@ SECTION_ANCHORS: dict[str, tuple[str, str]] = {
     ),
     "discovery_brief_carrying": (
         "heading",
-        "### Carry the Discovery Brief (every dispatch, no exceptions)",
+        "### Carry the Discovery Brief (every dispatch after PHASE 1)",
     ),
     "routing_quality_gate": ("paragraph", "**Routing quality gate.**"),
 }
