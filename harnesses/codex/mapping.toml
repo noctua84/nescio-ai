@@ -1,0 +1,76 @@
+# Codex CLI translation of the Nescio crew — the data scripts/gen_codex_agents.py reads.
+#
+# Claude Code is the reference harness: agents/*.md is the single source and is
+# never written to. This file decides which charters reach Codex and how their
+# Claude-specific parts are translated. Edit it, then re-run
+# `python scripts/gen_codex_agents.py`.
+#
+# harnesses/ is not synced to derived instances (it is not on FRAMEWORK_PATHS in
+# scripts/sync_from_upstream.py), so Codex generation runs from an upstream checkout.
+
+# Codex model per Nescio tier. A charter's Claude model decides its tier
+# (CLAUDE_MODEL_TIERS in the generator); the tier decides the Codex model here.
+# Delete a tier's key to emit that tier's agents without `model`, so they inherit
+# per Codex's resolution order (spawn value, then [agents].default_subagent_model,
+# then the parent's model). The --model-complex/--model-standard/--model-simple
+# flags override these for one run.
+[models]
+complex = "gpt-6.3-astra"
+standard = "gpt-6.2-sol"
+simple = "gpt-6-luna"
+
+# The curated subset: charters that still do their job with no Agent() dispatch
+# and no hooks. Functional names; the generator resolves each to its on-disk
+# (possibly themed) name. Widening this list is a deliberate, reviewed edit.
+[emit]
+agents = [
+    "explore",
+    "librarian",
+    "critic",
+    "reviewer",
+    "builder",
+    "builder-standard",
+    "builder-simple",
+]
+
+# Every other charter, with the reason it is not emitted. A charter on disk in
+# neither [emit] nor [exclude] is reported as unclassified.
+[exclude]
+orchestrator = "Its value is Agent() dispatch to the crew, which Codex has no equivalent of; on Codex you drive the crew yourself."
+planner = "Its planning depends on Agent(explore, librarian) fan-out, which is lost on Codex."
+qa-guard = "Its file boundary is enforced by the check_file_guard PreToolUse hook, which Codex cannot run; emitting it would ship the rule without its enforcement."
+advisor = "Not in the v1 subset: its design advice overlaps critic and the builder tiers' own design step on Codex."
+doc-researcher = "Not in the v1 subset: it exists to feed doc-writer, which is not emitted either."
+doc-writer = "Not in the v1 subset: it consumes doc-researcher's findings, and its documentation-only file boundary cannot be enforced per agent on Codex."
+scout = "Not in the v1 subset: it is a pre-planning step for planner, which is not emitted."
+test-writer = "Not in the v1 subset: the builder tiers already test-cover their own changes, and its test-directories-only boundary cannot be enforced per agent on Codex."
+validator = "Not in the v1 subset: it reviews planner's plans, and planner is not emitted."
+vision = "Not in the v1 subset: it keeps large media out of the orchestrator's context, and there is no orchestrator on Codex."
+
+# Per-harness substitution pass over every emitted charter, applied in order.
+# `path` is what follows `.claude/` under any spelling — `~/.claude/`,
+# `$HOME/.claude/` or bare `.claude/`. `replace` rewrites that prefix and keeps
+# the rest of the path; `phrase` replaces the whole path (and its enclosing
+# backticks) with fixed text. Any `.claude/` left afterwards is a generator error.
+[[substitutions]]
+path = "skills/"
+replace = "~/.agents/skills/"
+
+[[substitutions]]
+path = "scripts/"
+replace = "$NESCIO_HOME/scripts/"
+
+[[substitutions]]
+path = "memory/"
+replace = "$NESCIO_HOME/memory/"
+
+[[substitutions]]
+path = "projects/"
+phrase = "(Claude Code session transcripts: not available on Codex — skip this step)"
+
+# Provenance stamp, copied into every generated file's header.
+[verified_against]
+codex_cli_version = "docs not version-pinned; latest release rust-v0.177.4"
+doc_url = "https://developers.openai.com/codex/subagents"
+date_verified = "2026-12-14"
+note = "if Codex rejects these files the schema moved — re-verify before filing a bug. The docs were read through a summarising fetch tool, so the source quotes are as that tool returned them, not raw HTML."
