@@ -3182,7 +3182,11 @@ class TestOrchestratorChecksOutBuildersCorrectly(unittest.TestCase):
     def _template(self):
         """The builder dispatch block, from `Agent(` to the closing fence."""
         text = self._text()
-        marker = 'subagent_type: "builder | builder-standard | builder-simple"'
+        # Themed names, so the check holds in an instance that ran apply_theme.py.
+        tiers = " | ".join(
+            _themed(name) for name in ("builder", "builder-standard", "builder-simple")
+        )
+        marker = f'subagent_type: "{tiers}"'
         self.assertIn(marker, text, "the builder dispatch template is gone")
         start = text.rfind("```", 0, text.index(marker))
         end = text.index("\n```", text.index(marker))
