@@ -45,6 +45,7 @@ Everything from `## Your Purpose` to the end of the file:
 | Method steps 1–7: orientation, blast-radius search, test first, implement, verify, commit prefixes, report | This is the verification bar. Step 5 produces the `Inverted pin:` and `Deferred red:` labels the orchestrator confirms with the user. |
 | Output Contract block (`<verdict>`, `<changed>`, `<blast-radius>`, `<verification>`, `<module-check>`, `<deviations>`, `<out-of-scope>`) | Parsed by the orchestrator after every wave. |
 | Verdict definitions | Both `BLOCKED` branches (missing decision, harder than this tier) are what the routing rule switches on. |
+| Hard checkout boundary | Where a builder may write, by any route. A tier that could write across worktrees would defeat the harness's cross-worktree guard, and a `BLOCKED` it returns for the guard is the orchestrator's dispatch error, not difficulty. |
 | Anti-patterns | The "same anti-patterns" in the orchestrator's promise. |
 
 These frontmatter fields are also shared: `tools`, `effort`, `autoCompactWindow`.

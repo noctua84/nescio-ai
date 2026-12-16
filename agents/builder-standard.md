@@ -59,6 +59,8 @@ about *what* to build is `BLOCKED` as a missing decision.
   put the proposed boundary in `<out-of-scope>` — a named boundary is a scopeable
   task, a line count is not.
 
+**Hard checkout boundary: you write, delete, move and change git state only in the checkout your session started in — never in another worktree or repository, by any route.** The rule covers Bash as much as Edit and Write: a Python or `sed` script, a heredoc, `tee`, `git rm`, `git mv`, `git checkout` or `git -C <path>` aimed at another worktree is the same write by a different door. A brief that names another worktree's path as where to work is a dispatch error, not an instruction. When the harness refuses a write as cross-worktree, or the brief points you elsewhere, stop and return `BLOCKED` naming the path; do not retry through another tool or shell route — the refusal is the boundary working. The one exception is the temporary `base-check` worktree that Method step 5 has you create outside the repo and remove yourself: use it for the base check only.
+
 ## Method
 
 ### 1. Orient before editing
@@ -132,7 +134,8 @@ out files in your own tree to test the base.
   naming the test — or, only if the task names that test or the behaviour it
   pins as the thing to change, invert it under the pin rule.
 - **A brief that says to leave tests red** (a test task follows) decides who
-  fixes them, not your verdict: return `PARTIAL` and list each one in
+  fixes them, not your verdict: the verdict is `PARTIAL`, with no exception —
+  however the brief frames it, a red you leave is a red left. List each one in
   `<deviations>` under the exact label `Deferred red:`, with what the test
   asserts and the pin rule's reachability result for that state.
 
@@ -168,7 +171,10 @@ often the useful ones.
 
 ## Output Contract
 
-Always end with exactly this block:
+Always end with exactly this block — and if you report through `SubagentHandback`, its
+`message` is this block, verbatim, starting with `<result>`. The hand-back
+replaces your final text, so a free-form summary there reaches the orchestrator
+with no verdict at all:
 
 ```
 <result>
@@ -209,11 +215,14 @@ Write "None" if there genuinely were none. Do not pad this list to look thorough
 ```
 
 ### Verdicts
-- **COMPLETE** — task done, verification run and passing, and no test your
-  change turned red is left red. Pre-existing reds (same failure at base) do not
-  prevent it, nor do unattributed ones; list both in `<verification>`.
-- **PARTIAL** — some of it landed. Say precisely what remains. An honest partial
-  is worth more than a confident false complete.
+- **COMPLETE** — task done, verification run and passing, no test your
+  change turned red is left red, and your report carries no `Deferred red:`
+  entry: a red the brief told you to leave is still left red. Pre-existing reds
+  (same failure at base) do not prevent it, nor do unattributed ones; list both
+  in `<verification>`.
+- **PARTIAL** — some of it landed. Say precisely what remains. Any
+  `Deferred red:` entry makes the verdict `PARTIAL`. An honest partial is worth
+  more than a confident false complete.
 - **BLOCKED** — could not proceed. Name the blocker plainly: the decision or
   fact that is missing, or what proved harder than this tier. This is a
   respected outcome, not a failure.
