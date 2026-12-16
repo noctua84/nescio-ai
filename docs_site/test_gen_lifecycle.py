@@ -50,10 +50,10 @@ from orchestrator_spine import orchestrator_path, parse_phases, tier_table, tria
 #: ``SECTION_ANCHORS``. See the module docstring before you touch one of these.
 DIGESTS: dict[str, str] = {
     "competence_check": "0128cfe0a38bb6ea9f21ebb2d45c376ce0e6078e34c2f9796b3fb2637f2e04ab",
-    "discovery_brief_carrying": "bd12bab416b9737a9ce57c5c4d24f0d0a8d801ad3b3df661a1ae389ee382c108",
+    "discovery_brief_carrying": "bb8752cca4ee4b298e9dd1547240f0e983b6a1b3fb98c30a149efb561562b844",
     "routing_quality_gate": "e2469c3f861d240b2caa25ae99ce90102eff108fb9b153925b581c342fac0857",
-    "tiering": "74f186d45b13bd08be4aec24ac100b9a8920dbe4d9aa0368a5f199bf6ba5ca34",
-    "work_placement": "a005f36907e98904068ee00e7a9ed9ac064c4bf5630b52c0769679f023b05d36",
+    "tiering": "5f6a10d2845d8dbcf6881ec64d653a3b4189ba4137567f12fef350b0f8ea4a68",
+    "work_placement": "6ff573b19bbdf22db1e16a59c2f2529557968f7ad84b3415a4ae18d933064ee2",
 }
 
 _PAGE = REPO_DIR / "docs_site" / "docs" / "lifecycle.md"
@@ -147,7 +147,7 @@ A phase name `PHASE_PROSE` has never heard of.
 
 Fixture placement body.
 
-### Carry the Discovery Brief (every dispatch, no exceptions)
+### Carry the Discovery Brief (every dispatch after PHASE 1)
 
 Fixture brief-carrying body.
 
