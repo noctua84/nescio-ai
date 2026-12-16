@@ -130,6 +130,15 @@ def _paragraphs(text):
     return [" ".join(block.split()) for block in re.split(r"\n\s*\n", text) if block.strip()]
 
 
+def _clauses(text):
+    """Sentences and `;`-separated clauses of already-collapsed text.
+
+    Splits only where `.` or `;` is followed by whitespace, so a dotted name
+    such as `manager.app` stays whole.
+    """
+    return [c for c in re.split(r"(?<=[.;])\s+", text) if c.strip()]
+
+
 def _section(text, heading_re, level="## "):
     """From the first match of `heading_re` up to the next heading of `level`."""
     match = heading_re.search(text)
@@ -513,12 +522,13 @@ class TestPythonFastapiSkill(unittest.TestCase):
         """A Pydantic-only or SQLAlchemy-only project is out of scope, whole.
 
         An earlier draft let 'the rows that name those packages' through for
-        such projects; this pins that no exception survives.
+        such projects; this pins that no exception survives — neither inside
+        the out-of-scope sentence nor as a separate sentence anywhere in the
+        gate ("Such a project may still apply the Pydantic rows.").
         """
+        clauses = _clauses(_plain(self._required_section("The gate")))
         sentences = [
-            s
-            for s in re.split(r"(?<=[.;])\s+", _plain(self._required_section("The gate")))
-            if "Pydantic-only" in s or "SQLAlchemy-only" in s
+            s for s in clauses if "Pydantic-only" in s or "SQLAlchemy-only" in s
         ]
         self.assertTrue(
             sentences,
@@ -536,6 +546,37 @@ class TestPythonFastapiSkill(unittest.TestCase):
                     f"{FASTAPI_SKILL}: the gate carves an exception out of "
                     f"'out of scope' for non-FastAPI projects",
                 )
+        carve_outs = [s for s in clauses if self._is_gate_carve_out(s)]
+        self.assertEqual(
+            carve_outs,
+            [],
+            f"{FASTAPI_SKILL}: the gate lets a non-FastAPI project back into "
+            f"scope — a Pydantic-only or SQLAlchemy-only project must stop at "
+            f"the gate",
+        )
+
+    #: A clause that points back at the non-FastAPI projects the gate excludes.
+    _NON_FASTAPI_REF = re.compile(
+        r"Pydantic-only|SQLAlchemy-only|\bnon-FastAPI\b|\bwithout FastAPI\b"
+        r"|\b(such|those|these|that) (an? )?projects?\b|\b(any|all) projects?\b",
+        re.I,
+    )
+    #: Words that grant such a project something back.
+    _GRANT = re.compile(
+        r"\b(may|can|could|still|except|unless|but|however|nonetheless"
+        r"|although|though|also)\b",
+        re.I,
+    )
+    #: Phrases that are a carve-out on their own, whatever they refer to.
+    _UNCONDITIONAL = re.compile(
+        r"\b(regardless of|even without|even if|even when|whether or not)\b", re.I
+    )
+
+    def _is_gate_carve_out(self, clause):
+        """True if a gate clause lets a project without FastAPI use the skill."""
+        if self._UNCONDITIONAL.search(clause):
+            return True
+        return bool(self._NON_FASTAPI_REF.search(clause) and self._GRANT.search(clause))
 
     def test_the_description_scopes_the_skill_to_fastapi(self):
         """The description is what a reader sees before the gate."""
@@ -581,22 +622,59 @@ class TestPythonFastapiSkill(unittest.TestCase):
             f"read as 'works, warns', the setting silently never applies",
         )
 
+    #: "Not unused" / "do not prune", in either order: a negation and the
+    #: unused-or-prune idea in one clause.
+    _NOT_UNUSED = re.compile(
+        r"\b(not|never|n't)\b[^.;]*\b(unused|prun\w*|remov\w*|drop\w*|delet\w*)"
+        r"|\b(unused|prun\w*)\b[^.;]*\b(is|are) not\b",
+        re.I,
+    )
+    #: TestClient importing httpx2 — the reason it only looks unused.
+    _TESTCLIENT_IMPORTS = re.compile(
+        r"\bTestClient\b[^.;]*\bimports?\b|\bimported by\b[^.;]*\bTestClient\b", re.I
+    )
+    #: An instruction to keep httpx2: "never prune httpx2", "keep httpx2", ...
+    _KEEP_HTTPX2 = re.compile(
+        r"\b(never|do not|don't|must not)\s+(prune|remove|drop|delete|uninstall)"
+        r"\s+httpx2\b|\bkeep\s+httpx2\b|\bhttpx2\b[^.;]*\bmust (stay|remain)\b",
+        re.I,
+    )
+
     def test_httpx2_is_flagged_as_not_unused(self):
+        """httpx2 looks unused, is not, and the reason is Starlette's TestClient.
+
+        Pinned on the concept — httpx2, its being needed, and TestClient
+        importing it, together in one silent-trap bullet — not on a phrase, so
+        "`httpx2` is not an unused duplicate" passes as well as "looks unused
+        but is not".
+        """
         self.assertTrue(
             any(
-                re.search(r"\bhttpx2\b[^.]*\bunused but is not\b", b)
+                re.search(r"\bhttpx2\b", b)
+                and self._NOT_UNUSED.search(b)
+                and self._TESTCLIENT_IMPORTS.search(b)
                 for b in self._silent_traps()
             ),
-            f"{FASTAPI_SKILL}: the silent-traps list does not say `httpx2` "
-            f"only looks unused",
+            f"{FASTAPI_SKILL}: no silent-trap bullet says `httpx2` is not unused "
+            f"because Starlette's TestClient imports it",
+        )
+        rows = [
+            r
+            for r in _table_rows(self._required_section("Traps"))
+            if re.search(r"\bhttpx2\b", r)
+        ]
+        self.assertTrue(
+            any(self._KEEP_HTTPX2.search(r) for r in rows),
+            f"{FASTAPI_SKILL}: no trap row says not to prune `httpx2` — "
+            f"Starlette's TestClient imports it first",
         )
         self.assertTrue(
             any(
-                re.search(r"\bnever prune httpx2\b", r, re.I)
-                for r in _table_rows(self._required_section("Traps"))
+                self._KEEP_HTTPX2.search(r) and self._TESTCLIENT_IMPORTS.search(r)
+                for r in rows
             ),
-            f"{FASTAPI_SKILL}: no trap row says never to prune `httpx2` — "
-            f"Starlette's TestClient imports it first",
+            f"{FASTAPI_SKILL}: the trap row that keeps `httpx2` does not give "
+            f"the reason — Starlette's TestClient imports it first",
         )
 
     def _testing_row(self, need):
@@ -619,13 +697,60 @@ class TestPythonFastapiSkill(unittest.TestCase):
             f"`with TestClient(app)` to sync tests",
         )
 
+    #: What the async row must not recommend: TestClient or its with-block.
+    _TESTCLIENT_MENTION = re.compile(r"\bTestClient\b|\bwith[- ]block\b", re.I)
+    #: Imperative verbs that would send a reader to it.
+    _ADVISING_VERB = re.compile(
+        r"\b(use|enter|open|wrap|call|switch to|fall back to|reach for|try)\b", re.I
+    )
+    #: A negation that governs the verb right after it ("do not enter").
+    _NEGATED_VERB_PREFIX = re.compile(
+        r"\b(do not|don't|never|must not|should not|cannot|can't|avoid)\s+$", re.I
+    )
+    #: Any negation cue in a clause ("TestClient must not be entered here").
+    _NEGATION = re.compile(
+        r"\b(not|never|no longer|cannot|avoid|instead of|rather than)\b|n't\b", re.I
+    )
+    #: Words that present a mention as the way to get lifespan.
+    _ROUTE = re.compile(
+        r"\b(lifespan|startup|shutdown|recipe|route|way|approach|instead)\b", re.I
+    )
+
+    def _advises_testclient(self, clause):
+        """True if a clause recommends TestClient or its with-block.
+
+        Advice is either an un-negated imperative verb ahead of the mention
+        ("use the TestClient with-block") or an un-negated clause presenting
+        it as the lifespan route ("for lifespan the recipe is the TestClient
+        with-block"). A warning ("Do not enter TestClient inside an async
+        test") is neither, and nor is a plain description of why.
+        """
+        if not self._TESTCLIENT_MENTION.search(clause):
+            return False
+        if not self._NEGATION.search(clause) and self._ROUTE.search(clause):
+            return True
+        return any(
+            not self._NEGATED_VERB_PREFIX.search(clause[: verb.start()])
+            for verb in self._ADVISING_VERB.finditer(clause)
+            if self._TESTCLIENT_MENTION.search(clause, verb.end())
+        )
+
     def test_async_tests_are_not_told_to_enter_testclient(self):
-        """An earlier draft sent async tests needing lifespan to TestClient."""
-        row = self._testing_row("Async tests")
-        self.assertNotIn(
-            "TestClient",
-            row,
-            f"{FASTAPI_SKILL}: the async-tests row points at `TestClient` — "
+        """An earlier draft sent async tests needing lifespan to TestClient.
+
+        The contract is the advice, not the word: a warning against entering
+        TestClient inside an async test is welcome; a recommendation to use it
+        there is the regression.
+        """
+        advice = [
+            c
+            for c in _clauses(self._testing_row("Async tests"))
+            if self._advises_testclient(c)
+        ]
+        self.assertEqual(
+            advice,
+            [],
+            f"{FASTAPI_SKILL}: the async-tests row advises `TestClient` — "
             f"entering it inside an async test is not a lifespan route",
         )
 
