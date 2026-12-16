@@ -64,11 +64,16 @@ STACK_SKILLS_LINE = "Stack skills:"
 STEP_ONE_RE = re.compile(r"^### 1\. ", re.MULTILINE)
 STEP_TWO_RE = re.compile(r"^### 2\. ", re.MULTILINE)
 
-#: Precedence, in order. Three short phrases rather than one sentence, so the
-#: joining words can change.
+#: Precedence, in order, as one phrase: only punctuation and whitespace may sit
+#: between the three ranks, so a wrap or a changed comma passes but inserting,
+#: dropping or reordering a rank fails. Applied to whitespace-collapsed text.
 PRECEDENCE_RE = re.compile(
-    r"existing code first.*?lockfile second.*?skill third", re.IGNORECASE
+    r"existing code first\W+lockfile second\W+skill third", re.IGNORECASE
 )
+
+#: The source the three builder tiers are rendered from. A pin on the rendered
+#: charters alone would let the template drift until the next render.
+TIERS_TEMPLATE_FILE = AGENTS_DIR / "_src" / "tiers.md.tmpl"
 
 FASTAPI_SKILL = "python-fastapi"
 FASTAPI_SKILL_FILE = SKILLS_DIR / FASTAPI_SKILL / "SKILL.md"
@@ -87,6 +92,34 @@ def _themed(functional_name):
 
 def _agent_text(functional_name):
     return (AGENTS_DIR / f"{_themed(functional_name)}.md").read_text(encoding="utf-8")
+
+
+def _tiers_template_text():
+    return TIERS_TEMPLATE_FILE.read_text(encoding="utf-8")
+
+
+def _skill_text():
+    return FASTAPI_SKILL_FILE.read_text(encoding="utf-8")
+
+
+def _plain(text):
+    """Whitespace collapsed, markdown emphasis and code ticks dropped.
+
+    So a concept pin survives a hard wrap, a bold added or removed, or a
+    backticked identifier — and still fails when the concept itself goes.
+    """
+    return " ".join(text.replace("*", "").replace("`", "").split())
+
+
+def _numbered_rules(section):
+    """`{number: collapsed text}` for a markdown ordered list."""
+    parts = re.split(r"^\s*(\d+)\.\s", section, flags=re.MULTILINE)
+    return {int(num): _plain(body) for num, body in zip(parts[1::2], parts[2::2])}
+
+
+def _table_rows(section):
+    """Markdown table rows (header and separator included), collapsed."""
+    return [_plain(line) for line in section.splitlines() if line.startswith("|")]
 
 
 def _paragraphs(text):
@@ -161,6 +194,26 @@ class TestStackSkillPointer(unittest.TestCase):
                     f"precedence 'existing code first, lockfile second, skill "
                     f"third' — without it a skill reads as licence to rewrite",
                 )
+
+    def test_the_tiers_template_states_the_precedence(self):
+        """The rendered builders inherit the phrase from this template."""
+        pointer = " ".join(
+            p
+            for p in _paragraphs(_tiers_template_text())
+            if STACK_SKILL_PATH_TEMPLATE in p
+        )
+        self.assertTrue(
+            pointer,
+            f"{TIERS_TEMPLATE_FILE.name}: no stack-skill pointer naming "
+            f"{STACK_SKILL_PATH_TEMPLATE}",
+        )
+        self.assertRegex(
+            pointer,
+            PRECEDENCE_RE,
+            f"{TIERS_TEMPLATE_FILE.name}: the stack-skill pointer does not state "
+            f"'existing code first, lockfile second, skill third' — the next "
+            f"render would drop it from every builder tier",
+        )
 
     def test_the_pointer_sits_in_the_orientation_step(self):
         """Step 1 is where reading happens; the report field cites step 1."""
@@ -294,17 +347,30 @@ class TestOrchestratorStackSection(unittest.TestCase):
             f"it names",
         )
 
+    #: The sentence that defines the digest: from the bold anchor to its full
+    #: stop. Its enumerated contents are what the orchestrator inlines.
+    DIGEST_RULE_RE = re.compile(r"\*\*digest\*\*([^.]*)\.")
+
     def test_the_digest_carries_the_stack_section(self):
-        """The digest, not the file, is what reaches every dispatch."""
-        digest_rules = [p for p in self.paragraphs if "**digest**" in p]
+        """The digest, not the file, is what reaches every dispatch.
+
+        Pinned on the defining sentence's own list of contents, not on the
+        paragraph: "Stack" elsewhere in that paragraph must not satisfy it.
+        """
+        contents = [
+            match.group(1)
+            for p in self.paragraphs
+            for match in self.DIGEST_RULE_RE.finditer(p)
+        ]
         self.assertTrue(
-            digest_rules,
-            "orchestrator: no paragraph defines the **digest** — anchor gone",
+            contents,
+            "orchestrator: no sentence defines the **digest** — anchor gone",
         )
         self.assertTrue(
-            any("Stack" in p for p in digest_rules),
-            "orchestrator: the digest's enumerated contents omit the Stack "
-            "section, so builders never see the skill names the brief records",
+            any(re.search(r"\bStack\b", c) for c in contents),
+            f"orchestrator: the digest's enumerated contents {contents!r} omit "
+            f"the Stack section, so builders never see the skill names the "
+            f"brief records",
         )
 
     def test_stack_skills_come_from_the_user_skills_dir_never_the_project(self):
@@ -340,7 +406,7 @@ class TestPythonFastapiSkill(unittest.TestCase):
         self.assertTrue(
             FASTAPI_SKILL_FILE.is_file(), f"{FASTAPI_SKILL_FILE} does not exist"
         )
-        self.text = FASTAPI_SKILL_FILE.read_text(encoding="utf-8")
+        self.text = _skill_text()
 
     def _heading(self, pattern):
         return re.compile(rf"^## {pattern}", re.MULTILINE)
@@ -373,35 +439,210 @@ class TestPythonFastapiSkill(unittest.TestCase):
         )
         datetime.date.fromisoformat(match.group(1))
 
-    def test_precedence_puts_existing_code_before_the_lockfile(self):
-        section = _section(self.text, self._heading("Precedence and scope"))
-        self.assertIsNotNone(section, f"{FASTAPI_SKILL}: no precedence section")
-        lowered = " ".join(section.split()).lower()
-        existing = lowered.find("existing code")
-        lockfile = lowered.find("lockfile")
-        self.assertNotEqual(existing, -1, "precedence section never names existing code")
-        self.assertNotEqual(lockfile, -1, "precedence section never names the lockfile")
-        self.assertLess(
-            existing,
-            lockfile,
-            f"{FASTAPI_SKILL}: precedence ranks the lockfile above existing code",
+    def _required_section(self, heading):
+        section = _section(self.text, self._heading(re.escape(heading)))
+        self.assertIsNotNone(section, f"{FASTAPI_SKILL}: no `## {heading}` section")
+        return section
+
+    def _precedence_rules(self):
+        rules = _numbered_rules(self._required_section("Precedence and scope"))
+        self.assertTrue(
+            rules, f"{FASTAPI_SKILL}: the precedence section is not a numbered list"
+        )
+        return rules
+
+    def _newer_pin_rule(self):
+        rules = [r for r in self._precedence_rules().values() if "newer" in r.lower()]
+        self.assertEqual(
+            len(rules),
+            1,
+            f"{FASTAPI_SKILL}: expected exactly one precedence rule about a pin "
+            f"newer than the verified table, found {len(rules)}",
+        )
+        return rules[0].lower()
+
+    def test_precedence_ranks_existing_code_then_lockfile_then_skill(self):
+        """Rule 1: existing code wins. Rule 2: the lockfile wins over the skill.
+
+        The same order the readers' pointer states as 'existing code first,
+        lockfile second, skill third' — here as the first two numbered rules,
+        so swapping them, or letting the skill outrank the lockfile, fails.
+        """
+        rules = self._precedence_rules()
+        self.assertRegex(
+            rules.get(1, ""),
+            re.compile(r"\bexisting code wins\b", re.IGNORECASE),
+            f"{FASTAPI_SKILL}: precedence rule 1 does not say existing code wins",
+        )
+        self.assertRegex(
+            rules.get(2, ""),
+            re.compile(r"\blockfile wins over (this|the) skill\b", re.IGNORECASE),
+            f"{FASTAPI_SKILL}: precedence rule 2 does not rank the lockfile above "
+            f"the skill",
         )
 
-    def test_a_newer_pin_strips_the_skill_of_authority(self):
-        section = _section(self.text, self._heading("Precedence and scope"))
-        self.assertIsNotNone(section, f"{FASTAPI_SKILL}: no precedence section")
+    def test_a_newer_pin_keeps_shipped_trap_rows(self):
+        """A newer pin must not discard traps for releases that already shipped."""
+        rule = self._newer_pin_rule()
+        self.assertRegex(
+            rule,
+            r"at or below the verified version[^.]*\bstill apply\b",
+            f"{FASTAPI_SKILL}: the newer-pin rule does not keep trap rows at or "
+            f"below the verified version — a newer pin would silence every trap",
+        )
+
+    def test_a_newer_pin_gives_no_authority_beyond_the_verified_version(self):
+        rule = self._newer_pin_rule()
+        self.assertRegex(
+            rule,
+            r"\bafter the verified version\b[^.]*\bno authority\b",
+            f"{FASTAPI_SKILL}: the newer-pin rule does not deny the skill "
+            f"authority over releases after the verified version",
+        )
+
+    def test_the_gate_requires_fastapi(self):
+        gate = _plain(self._required_section("The gate"))
+        self.assertRegex(
+            gate,
+            re.compile(r"\bapplies only when the project uses FastAPI\b", re.I),
+            f"{FASTAPI_SKILL}: the gate does not restrict the skill to projects "
+            f"that use FastAPI",
+        )
+
+    def test_the_gate_has_no_carve_out_for_pydantic_or_sqlalchemy_only(self):
+        """A Pydantic-only or SQLAlchemy-only project is out of scope, whole.
+
+        An earlier draft let 'the rows that name those packages' through for
+        such projects; this pins that no exception survives.
+        """
+        sentences = [
+            s
+            for s in re.split(r"(?<=[.;])\s+", _plain(self._required_section("The gate")))
+            if "Pydantic-only" in s or "SQLAlchemy-only" in s
+        ]
+        self.assertTrue(
+            sentences,
+            f"{FASTAPI_SKILL}: the gate does not address Pydantic-only or "
+            f"SQLAlchemy-only projects",
+        )
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                self.assertIn("Pydantic-only", sentence)
+                self.assertIn("SQLAlchemy-only", sentence)
+                self.assertRegex(sentence, r"\bout of scope\b")
+                self.assertNotRegex(
+                    sentence,
+                    re.compile(r"\b(except|unless|but)\b", re.I),
+                    f"{FASTAPI_SKILL}: the gate carves an exception out of "
+                    f"'out of scope' for non-FastAPI projects",
+                )
+
+    def test_the_description_scopes_the_skill_to_fastapi(self):
+        """The description is what a reader sees before the gate."""
+        match = FRONTMATTER_RE.match(self.text)
+        self.assertIsNotNone(match, f"{FASTAPI_SKILL}: no frontmatter block")
+        description = yaml.safe_load(match.group(1)).get("description", "")
+        self.assertRegex(
+            description,
+            r"\bonly\b[^.]*\buses FastAPI\b",
+            f"{FASTAPI_SKILL}: the description does not scope the skill to "
+            f"projects that use FastAPI",
+        )
+
+    def _silent_traps(self):
+        """The bullet list before the first `###` subsection of `## Traps`."""
+        traps = self._required_section("Traps")
+        intro = traps.split("\n### ", 1)[0]
+        bullets = [_plain(line[2:]) for line in intro.splitlines() if line.startswith("- ")]
+        self.assertTrue(
+            bullets, f"{FASTAPI_SKILL}: the Traps section lists no silent traps"
+        )
+        return bullets
+
+    def test_orm_mode_is_flagged_as_silently_ignored(self):
         self.assertTrue(
             any(
-                "newer" in p and "no authority" in p
-                for p in _paragraphs(section)
+                "orm_mode" in b and re.search(r"\bignored\b", b, re.I)
+                for b in self._silent_traps()
             ),
-            f"{FASTAPI_SKILL}: the precedence section does not say a pin newer "
-            f"than the verified table leaves the skill with no authority",
+            f"{FASTAPI_SKILL}: the silent-traps list does not say `orm_mode` is "
+            f"ignored on Pydantic v2",
+        )
+        rows = [
+            r
+            for r in _table_rows(self._required_section("Traps"))
+            if r.startswith("| orm_mode |")
+        ]
+        self.assertEqual(len(rows), 1, f"{FASTAPI_SKILL}: no `orm_mode` table row")
+        self.assertRegex(
+            rows[0],
+            re.compile(r"\bignored\b", re.I),
+            f"{FASTAPI_SKILL}: the `orm_mode` row does not flag it as ignored — "
+            f"read as 'works, warns', the setting silently never applies",
+        )
+
+    def test_httpx2_is_flagged_as_not_unused(self):
+        self.assertTrue(
+            any(
+                re.search(r"\bhttpx2\b[^.]*\bunused but is not\b", b)
+                for b in self._silent_traps()
+            ),
+            f"{FASTAPI_SKILL}: the silent-traps list does not say `httpx2` "
+            f"only looks unused",
+        )
+        self.assertTrue(
+            any(
+                re.search(r"\bnever prune httpx2\b", r, re.I)
+                for r in _table_rows(self._required_section("Traps"))
+            ),
+            f"{FASTAPI_SKILL}: no trap row says never to prune `httpx2` — "
+            f"Starlette's TestClient imports it first",
+        )
+
+    def _testing_row(self, need):
+        rows = [
+            r
+            for r in _table_rows(self._required_section("Testing"))
+            if r.lower().startswith(f"| {need.lower()} |")
+        ]
+        self.assertEqual(
+            len(rows), 1, f"{FASTAPI_SKILL}: no `{need}` row in the Testing table"
+        )
+        return rows[0]
+
+    def test_lifespan_tests_are_sync_tests(self):
+        """`with TestClient(app)` is a sync route to lifespan."""
+        self.assertRegex(
+            self._testing_row("Lifespan in tests"),
+            re.compile(r"\bsync\b[^|]*\bwith TestClient\(app\)", re.I),
+            f"{FASTAPI_SKILL}: the lifespan-in-tests row does not tie "
+            f"`with TestClient(app)` to sync tests",
+        )
+
+    def test_async_tests_are_not_told_to_enter_testclient(self):
+        """An earlier draft sent async tests needing lifespan to TestClient."""
+        row = self._testing_row("Async tests")
+        self.assertNotIn(
+            "TestClient",
+            row,
+            f"{FASTAPI_SKILL}: the async-tests row points at `TestClient` — "
+            f"entering it inside an async test is not a lifespan route",
+        )
+
+    def test_asgitransport_is_stated_not_to_run_lifespan(self):
+        self.assertRegex(
+            self._testing_row("Async tests"),
+            re.compile(
+                r"ASGITransport(\(app=app\))? does not run "
+                r"(lifespan|startup/shutdown|startup)",
+                re.I,
+            ),
+            f"{FASTAPI_SKILL}: the async-tests row does not say ASGITransport "
+            f"skips lifespan",
         )
 
     def test_defaults_are_scoped_to_new_code(self):
-        section = _section(self.text, self._heading("Defaults"))
-        self.assertIsNotNone(section, f"{FASTAPI_SKILL}: no Defaults section")
+        section = self._required_section("Defaults")
         self.assertIn(
             "new code",
             " ".join(section.split()).lower(),
