@@ -39,8 +39,8 @@ Two ways to run it, both supported:
 The pages it writes -- ``docs/agents.md``, ``docs/skills.md``,
 ``docs/commands.md`` and ``docs/lifecycle.md`` -- are **generated
 artefacts**. Do not hand-edit them; edit the frontmatter in ``agents/*.md`` /
-``skills/*/SKILL.md`` / ``commands/*.md``, the grouping tables below, or (for
-the lifecycle page) ``agents/orchestrator.md`` itself.
+``skills/*/SKILL.md`` / ``commands/*.md``, the grouping tables in
+``catalog_groups.py``, or (for the lifecycle page) ``agents/orchestrator.md`` itself.
 
 What raises, and what does not
 ------------------------------
@@ -49,7 +49,8 @@ unparseable definition, a missing required frontmatter field, a skill directory
 with no ``SKILL.md``, a count-guard mismatch. **Grouping never raises.** An
 agent or skill that no table routes is rendered under ``UNGROUPED_TITLE`` with a
 warning, and a routed name with nothing on disk warns too. The rationale is
-recorded in full above ``AGENT_GROUPS`` -- read it before making either fatal.
+recorded in full at the top of ``catalog_groups.py`` -- read it before making
+either fatal.
 
 Count-guard
 -----------
@@ -111,148 +112,28 @@ import gen_commands
 import gen_lifecycle
 import gen_theme
 
-# --------------------------------------------------------------------------
-# Grouping
+# The routing tables and the agent/skill page rendering live in
+# catalog_groups.py and catalog_render.py (split out of this file to bring it
+# back under the 400-line module tripwire). Re-exported here so
+# test_gen_catalog.py, test_site_roster.py and brand/ keep using
+# gen_catalog.AGENT_GROUPS, gen_catalog.render_agents and so on.
 #
-# Explicit, hand-curated, and derived from reading the actual files -- an
-# alphabetical dump of 50 entries is not scannable, and an invented taxonomy
-# would be worse.
-#
-# Both tables are *routing tables*, and both are LENIENT: an entry with no
-# definition on disk warns, and a definition no table routes warns and renders
-# under UNGROUPED_TITLE ("Other"). Nothing here raises over grouping.
-#
-# THAT LENIENCE IS DELIBERATE, AND IT IS NOT THE OLD BUG. Do not "fix" it back
-# to a build failure. An earlier revision made the agent side fatal in both
-# directions; the effect was that adding an agent obliged the contributor to
-# make an editorial judgement (pick a bucket) and commit a regenerated artefact,
-# or be refused -- on a docs site that is presentation, not part of running the
-# framework. A new agent nobody routed now appears under "Other" on a site that
-# still deploys, which is strictly better than the failure that argument was
-# aimed at: under the original defect (PR #90) six agents were routed nowhere
-# and the page silently OMITTED them. Lenient-plus-visible was never what broke;
-# what broke was a tracked artifact nobody regenerated. That is fixed elsewhere
-# -- .github/workflows/docs.yml regenerates before `mkdocs build`, so the
-# published page cannot go stale regardless of the committed copy.
-#
-# The strict promise still exists, it just is not enforced here. `AGENT_GROUPS`
-# equals `agents/*.md` as a set, asserted by
-# docs_site/test_gen_catalog.py::TestAgainstTheRealRepo, which runs in the
-# non-required `docs-tests` CI job: maintainers see the drift, contributors are
-# not gated by it.
-# --------------------------------------------------------------------------
-
-# Lifecycle order: coordinate -> discover -> plan and challenge -> build ->
-# verify -> document. Documenting is last rather than folded into "Build"
-# because only doc-researcher overlaps implementation (it runs as a parallel
-# research track); doc-writer fires at delivery, once verification has settled
-# what there actually is to describe. Putting the pair at the end keeps the
-# column reading in the order a reader would meet these agents.
-#
-# `test-writer` sits in "Build", not "Verify": it authors the tests rather than
-# auditing what was built. `qa-guard` is the one that audits, and it is a
-# CODE_WRITER in scripts/_crew_common.py, so it stays in "Verify" beside
-# `reviewer`.
-#
-# Every agent in agents/ should appear here exactly once. Nothing in this file
-# enforces that -- see the leniency note above; the set equality is asserted by
-# docs_site/test_gen_catalog.py instead.
-AGENT_GROUPS: list[tuple[str, list[str]]] = [
-    ("Coordinate", ["orchestrator"]),
-    ("Discover", ["scout", "explore", "librarian", "vision"]),
-    # `critic` before `advisor` is deliberate, and this order was reconciled TO
-    # the crew diagram rather than the other way round. Two reasons, neither
-    # visible from this list alone:
-    #
-    #   * `validator` and `critic` are the two challenge roles, and the diagram
-    #     accents both. Drawn in this order their cards are adjacent; with
-    #     `advisor` between them a plain card splits the pair, and the diagram's
-    #     "Why three are highlighted" note -- which exists to explain exactly
-    #     that grouping -- has to reach around it.
-    #   * It is the real dispatch order. planner -> validator -> critic is the
-    #     PLAN phase in sequence; `advisor` is consulted during ANALYZE, outside
-    #     it, so it trails the three rather than interrupting them.
-    #
-    # Left alphabetical-looking on purpose is NOT what happened here: swapping
-    # these two back to read `advisor, critic` reds
-    # docs_site/test_site_roster.py::CrewRosterTest, which compares this table
-    # against brand/make_diagrams.CREW_GROUPS in order.
-    ("Plan and challenge", ["planner", "validator", "critic", "advisor"]),
-    ("Build", ["builder", "builder-standard", "builder-simple", "test-writer"]),
-    ("Verify", ["qa-guard", "reviewer"]),
-    # `doc-writer`'s charter says it does not write code, so Build was the only
-    # fit among the original five buckets and a poor one. Its own bucket keeps
-    # the research -> write pair adjacent.
-    ("Document", ["doc-researcher", "doc-writer"]),
-]
-
-SKILL_GROUPS: list[tuple[str, list[str]]] = [
-    (
-        "Security engineering",
-        [
-            "threat-model",
-            "secure-design-spec",
-            "secure-code-review",
-            "security-architecture-review",
-            "api-security-assessment",
-            "zero-trust-design",
-            "sdlc-security-gates",
-        ],
-    ),
-    (
-        "Risk and vulnerability management",
-        [
-            "risk-assessment",
-            "risk-register",
-            "vuln-assessment",
-            "fix-security-vulnerabilities",
-            "sbom",
-        ],
-    ),
-    (
-        "Detection and incident response",
-        ["detection-rule", "incident-response-plan", "ir-playbook"],
-    ),
-    (
-        "Compliance frameworks",
-        [
-            "compliance-gap-analysis",
-            "iso27001-isms",
-            "soc2-report",
-            "pci-dss-assessment",
-            "hipaa-assessment",
-        ],
-    ),
-    (
-        "AI and prompt engineering",
-        [
-            "llm-application-architecture",
-            "rag-system-design",
-            "agent-evaluation",
-            "prompt-engineering-guide",
-            "prompt-evaluation-harness",
-            "prompt-testing-plan",
-        ],
-    ),
-    (
-        "Development workflow",
-        [
-            "code-navigation",
-            "create-adr",
-            "publish-adrs",
-            "modular-design",
-            "layered-api-design",
-            "python-fastapi",
-            "handle-pr-comments",
-            "dependency-pr-ci-fix",
-            "gh-milestones-projects",
-            "repo-hygiene",
-            "adopt-config",
-        ],
-    ),
-]
-
-UNGROUPED_TITLE = "Other"
+# Same top-level-import rule as the catalog_core import above, and for the same
+# reason (mkdocs.config.config_options.Hooks._load_hook, mkdocs 1.6.1).
+from catalog_groups import (  # noqa: F401 - re-exported for callers
+    AGENT_GROUPS,
+    SKILL_GROUPS,
+    UNGROUPED_TITLE,
+)
+from catalog_render import (  # noqa: F401 - re-exported for callers
+    _agent_meta,
+    _at_a_glance,
+    _group,
+    _skill_meta,
+    _split_tool_list,
+    render_agents,
+    render_skills,
+)
 
 
 # --------------------------------------------------------------------------
@@ -312,199 +193,6 @@ def discover_skills(repo_dir: Path) -> Catalog:
         raise CatalogError(f"no skill definitions found under {skills_dir}")
     return Catalog(items, warnings)
 
-
-# --------------------------------------------------------------------------
-# Rendering
-# --------------------------------------------------------------------------
-
-
-def _group(
-    items: list[Item],
-    groups: list[tuple[str, list[str]]],
-) -> tuple[list[tuple[str, list[Item]]], list[str]]:
-    """Bucket items by the curated tables. Never raises over grouping.
-
-    A name in the table with no definition on disk warns; a definition no table
-    routes warns and renders under ``UNGROUPED_TITLE``. Both tables get the same
-    treatment -- there is no strict mode, deliberately. See the leniency note
-    above ``AGENT_GROUPS``: a rendered page carrying an unrouted entry under
-    'Other' is the outcome worth having, because the alternative on offer was
-    refusing to render the page at all.
-    """
-    by_name = {item.name: item for item in items}
-    placed: set[str] = set()
-    grouped: list[tuple[str, list[Item]]] = []
-    warnings: list[str] = []
-
-    for title, names in groups:
-        bucket: list[Item] = []
-        for name in names:
-            item = by_name.get(name)
-            if item is None:
-                warnings.append(
-                    f"grouping table lists '{name}' under '{title}', but no such "
-                    f"definition exists -- drop it from gen_catalog.py"
-                )
-                continue
-            if name in placed:
-                warnings.append(f"'{name}' is listed in more than one group")
-                continue
-            placed.add(name)
-            bucket.append(item)
-        if bucket:
-            grouped.append((title, bucket))
-
-    leftover = [item for item in items if item.name not in placed]
-
-    if leftover:
-        warnings.append(
-            "not in any grouping table, rendered under "
-            f"'{UNGROUPED_TITLE}': " + ", ".join(sorted(i.name for i in leftover))
-        )
-        grouped.append((UNGROUPED_TITLE, sorted(leftover, key=lambda i: i.name)))
-    return grouped, warnings
-
-
-def _at_a_glance(grouped: list[tuple[str, list[Item]]], column: str) -> list[str]:
-    lines = [f"| Group | {column} |", "|---|---|"]
-    for title, bucket in grouped:
-        names = ", ".join(f"`{item.name}`" for item in bucket)
-        lines.append(f"| {title} | {names} |")
-    return lines
-
-
-def _split_tool_list(value: str) -> list[str]:
-    """Split a `tools:`/`disallowedTools:` frontmatter value on top-level commas.
-
-    A plain `value.split(",")` breaks a parenthesised entry like
-    `Agent(explore, librarian)` into two fragments, because the comma inside
-    the parentheses is not a separator between tools — it is part of one
-    tool's own argument list. This tracks parenthesis depth and only treats a
-    comma as a separator at depth zero, so `Agent(explore, librarian)` stays
-    one token while `Read, Write` still splits into two. Each token is
-    stripped, and empty tokens (a trailing comma, stray whitespace) are
-    dropped.
-    """
-    tokens: list[str] = []
-    current: list[str] = []
-    depth = 0
-    for char in value:
-        if char == "(":
-            depth += 1
-            current.append(char)
-        elif char == ")":
-            depth = max(0, depth - 1)
-            current.append(char)
-        elif char == "," and depth == 0:
-            tokens.append("".join(current))
-            current = []
-        else:
-            current.append(char)
-    tokens.append("".join(current))
-    return [t.strip() for t in tokens if t.strip()]
-
-
-def _agent_meta(item: Item) -> str:
-    parts: list[str] = []
-    model = item.meta.get("model")
-    if model:
-        parts.append(f"**Model** `{model}`")
-    denied = item.meta.get("disallowedTools")
-    if denied:
-        tools = ", ".join(f"`{t}`" for t in _split_tool_list(denied))
-        parts.append(f"**Denied tools** {tools}")
-    allowed = item.meta.get("tools")
-    if allowed:
-        tools = ", ".join(f"`{t}`" for t in _split_tool_list(allowed))
-        parts.append(f"**Allowed tools** {tools}")
-    parts.append(_source_link(item.rel_path))
-    return " · ".join(parts)
-
-
-def _skill_meta(item: Item) -> str:
-    parts: list[str] = []
-    invocable = item.meta.get("user-invocable", "").lower()
-    if invocable and invocable not in {"true", "yes"}:
-        parts.append("**Not user-invocable**")
-    parts.append(_source_link(item.rel_path))
-    return " · ".join(parts)
-
-
-def render_agents(catalog: Catalog) -> tuple[str, list[str]]:
-    grouped, warnings = _group(catalog.items, AGENT_GROUPS)
-    count = len(catalog.items)
-    lines = [
-        generated_banner(
-            "the YAML frontmatter of agents/*.md and skills/*/SKILL.md, plus "
-            "the theme table in scripts/_crew_common.py"
-        ),
-        "",
-        "# Agents",
-        "",
-        f"Nescio ships {count} agent definitions in `agents/`. Each one is a Markdown",
-        "file whose YAML frontmatter declares a `name`, a `description`, the `model`",
-        "it runs on, and its tool restrictions. The `description` is what Claude Code",
-        "reads when it decides which agent to dispatch, so it is reproduced verbatim",
-        "below.",
-        "",
-        "Agent names are identifiers, and are set in mono throughout.",
-        "",
-        "## At a glance",
-        "",
-    ]
-    lines += _at_a_glance(grouped, "Agents")
-    lines.append("")
-
-    for title, bucket in grouped:
-        lines += [f"## {title}", ""]
-        for item in bucket:
-            lines += [
-                f"### `{item.name}`",
-                "",
-                item.description,
-                "",
-                _agent_meta(item),
-                "",
-            ]
-
-    return "\n".join(lines).rstrip() + "\n", warnings
-
-
-def render_skills(catalog: Catalog) -> tuple[str, list[str]]:
-    grouped, warnings = _group(catalog.items, SKILL_GROUPS)
-    count = len(catalog.items)
-    lines = [
-        GENERATED_BANNER,
-        "",
-        "# Skills",
-        "",
-        f"Nescio ships {count} skills in `skills/`. Each one is a directory holding a",
-        "`SKILL.md` whose YAML frontmatter declares a `name`, a `description`, and",
-        "whether the skill is `user-invocable`. Skills are loaded on demand, and the",
-        "`description` is what that decision is made against, so it is reproduced",
-        "verbatim below.",
-        "",
-        "Skill names are identifiers, and are set in mono throughout.",
-        "",
-        "## At a glance",
-        "",
-    ]
-    lines += _at_a_glance(grouped, "Skills")
-    lines.append("")
-
-    for title, bucket in grouped:
-        lines += [f"## {title}", ""]
-        for item in bucket:
-            lines += [
-                f"### `{item.name}`",
-                "",
-                item.description,
-                "",
-                _skill_meta(item),
-                "",
-            ]
-
-    return "\n".join(lines).rstrip() + "\n", warnings
 
 
 # --------------------------------------------------------------------------
