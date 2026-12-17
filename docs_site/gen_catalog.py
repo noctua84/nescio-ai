@@ -242,6 +242,7 @@ SKILL_GROUPS: list[tuple[str, list[str]]] = [
             "publish-adrs",
             "modular-design",
             "layered-api-design",
+            "python-fastapi",
             "handle-pr-comments",
             "dependency-pr-ci-fix",
             "gh-milestones-projects",

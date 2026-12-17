@@ -92,6 +92,13 @@ If no → skip `librarian`. Internal refactors, config changes, bug fixes in cod
 you already own, and test work almost always fail this gate. When it *does* pass,
 dispatch it in parallel with `explore`, in a single message.
 
+**Stack signals.** Ask `explore` to also report them: manifest files
+(`pyproject.toml`, `requirements*.txt`, `uv.lock`, `package.json`, …), framework
+imports, and the **exact pinned versions** — the minor version matters for 0.x
+packages (a minor bump can carry breaking changes). Detection reports
+facts. It never imposes a stack, never prompts an upgrade, and `none` is the
+normal answer.
+
 ### Persist the Discovery Brief
 
 Write the synthesis to `.sisyphus/discovery/<plan-name>.md` (same name you will
@@ -111,6 +118,10 @@ copy rather than reinvent>
 ## Constraints and hazards
 <invariants, things that look wrong but are deliberate, known traps>
 
+## Stack
+<detected frameworks with exact pinned versions, or "none detected">
+Stack skills: <names, or "none">
+
 ## External research
 <librarian findings, or "skipped — no external surface">
 
@@ -121,9 +132,17 @@ copy rather than reinvent>
 <unresolved; each one names who can answer it>
 ```
 
-Then derive a **digest**: ≤30 lines carrying the codebase map, conventions, and
-constraints. The digest is what you inline into every subsequent dispatch; the
+Then derive a **digest**: ≤30 lines carrying the codebase map, conventions,
+constraints, and the Stack section. The digest is what you inline into every subsequent dispatch; the
 file is the fallback for an agent that needs more depth than the digest holds.
+
+**Stack skills** lists only skills present at `~/.claude/skills/<name>/SKILL.md`
+(never the project's own `skills/` directory — in a user's project that is their
+folder) whose gate matches the detected stack. Builders read a named skill by
+path, since the Skill tool is unavailable to them.
+
+**Triage classes that skip DISCOVER (Trivial):** run one cheap manifest check
+yourself and pass a one-line `Stack skills: <names|none>` in the dispatch.
 
 **Present to the user:**
 
