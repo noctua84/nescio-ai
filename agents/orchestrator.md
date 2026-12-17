@@ -313,7 +313,11 @@ Approve plan and begin execution?
 ### Execution Rules
 
 1. **One agent per task** — each task gets a dedicated `builder` agent. Use
-   `general-purpose` only for tasks that are not code.
+   `general-purpose` only for tasks that are not code, and name its model when
+   you do: pass `model: "sonnet"`, or `"opus"` only when the task needs design
+   judgment. A `general-purpose` agent started without a model inherits this
+   session's, so proofreading, translation, memory curation and research
+   silently run on Opus.
 2. **Maximize parallelism within a boundary** — dispatch independent tasks in
    this session simultaneously; split across delivery boundaries into spawned
    tasks (see the Delivery Boundary Check at the end of PLAN)

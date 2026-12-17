@@ -2632,6 +2632,25 @@ class TestOrchestratorWiring(unittest.TestCase):
             self.assertIn(cue, section, f"model guidance `{cue}` is missing")
         self.assertNotRegex(section, r"claude-(?:opus|sonnet|haiku|fable)-\d")
 
+    def test_orchestrator_names_a_model_for_general_purpose_agents(self):
+        """An unnamed model inherits the session's Opus, so name one.
+
+        A general-purpose agent started without a model runs on this session's
+        model, which is Opus for proofreading, translation and research.
+        """
+        text = self._text()
+        start = text.index("### Execution Rules")
+        section = " ".join(
+            text[start : text.index("### Documentation parallel track")].split()
+        )
+        for cue in (
+            "name its model",
+            'model: "sonnet"',
+            "inherits this session's",
+        ):
+            self.assertIn(cue, section, f"model guidance `{cue}` is missing")
+        self.assertNotRegex(section, r"claude-(?:opus|sonnet|haiku|fable)-\d")
+
     def test_orchestrator_parallelism_is_bounded(self):
         text = self._text()
         self.assertIn("Maximize parallelism within a boundary", text)
