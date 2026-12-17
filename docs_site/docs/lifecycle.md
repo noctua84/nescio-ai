@@ -151,6 +151,13 @@ a tier, and so does a top-tier `builder` blocked on sheer difficulty: there is n
 tier left to escalate to, so it comes to you rather than looping. Escalation is
 for "harder than expected", never for "underspecified".
 
+Every builder is dispatched into **its own checkout** — the working directory
+its session starts in, or a fresh worktree via the `Agent` tool's
+`isolation: "worktree"`. It is never pointed at another worktree's path, in the
+branch line, the file list or the task text: the harness refuses a
+cross-worktree write, so a builder sent there either blocks having done nothing
+or goes round the guard. The same holds for every other agent that writes.
+
 Those agent names are the functional theme, which is what the repository
 ships; the philosopher-theme equivalents are tabulated on
 [the Agents page](agents.md#the-philosopher-theme).
@@ -179,7 +186,10 @@ you now.
 
 A spawned session starts with no memory of this one, so its brief has to carry
 the whole picture — objective, file paths, constraints, and the issue or plan it
-should read. For the same reason the Discovery Brief is carried into **every
+should read. Its model is left unset, so it inherits the orchestrator's; when a
+different one is needed, the id is copied from an agent definition's `model:`
+field rather than filled in from memory, where it would land on a superseded
+generation. For the same reason the Discovery Brief is carried into **every
 dispatch from analysis onward**, inline as a digest *and* by path: the path alone
 fails for an agent that does not read files before acting, the digest alone fails
 for one that needs more depth, and with neither, each agent re-reads the codebase
