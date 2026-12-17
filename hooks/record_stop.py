@@ -203,14 +203,47 @@ def message_preview(message: str) -> str:
     return redact(collapsed)[:PREVIEW_MAX]
 
 
+def _model_id(event: dict) -> str | None:
+    """The model id the turn ran on, or None when absent or malformed.
+
+    Claude Code may pass `model` as a plain string or as an object carrying an
+    `id`; both shapes are accepted. Anything else degrades to None.
+    """
+    model = event.get("model")
+    if isinstance(model, str):
+        return model
+    if isinstance(model, dict):
+        model_id = model.get("id")
+        if isinstance(model_id, str):
+            return model_id
+    return None
+
+
+def _context_window_size(event: dict) -> int | None:
+    """The context window size in tokens, or None when absent or malformed.
+
+    Only a true int counts: `bool` is a subclass of `int` in Python, and a string
+    or float is not a size, so all of those degrade to None.
+    """
+    context_window = event.get("context_window")
+    if not isinstance(context_window, dict):
+        return None
+    size = context_window.get("context_window_size")
+    if isinstance(size, int) and not isinstance(size, bool):
+        return size
+    return None
+
+
 def build_record(event: dict, *, now: datetime | None = None) -> dict:
     """Turn a Stop event into the JSONL record. Absent fields degrade to empty.
 
     `git_root` stays the worktree the turn happened in — useful context — while
     `repo_root` carries the durable repository identity. `transcript_path` is
     stored verbatim and never opened here; see the module docstring. Records
-    written before these fields existed simply lack them, so every consumer must
-    treat `repo_root` and `transcript_path` as optional.
+    written before these fields existed simply lack them, and so do records from
+    Claude Code versions that do not pass `model` or `context_window` on the Stop
+    event, so every consumer must treat `repo_root`, `transcript_path`, `model`
+    and `context_window_size` as optional.
     """
     cwd = str(event.get("cwd") or os.getcwd())
     root, repo = git_roots(cwd)
@@ -222,6 +255,8 @@ def build_record(event: dict, *, now: datetime | None = None) -> dict:
         "repo_root": repo,
         "git_branch": git_branch(cwd),
         "prompt_id": event.get("prompt_id"),
+        "model": _model_id(event),
+        "context_window_size": _context_window_size(event),
         "transcript_path": event.get("transcript_path"),
         "message_preview": message_preview(event.get("last_assistant_message", "")),
     }
