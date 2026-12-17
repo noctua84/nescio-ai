@@ -147,7 +147,7 @@ A phase name `PHASE_PROSE` has never heard of.
 
 Fixture placement body.
 
-### Carry the Discovery Brief (every dispatch, no exceptions)
+### Carry the Discovery Brief (every dispatch after PHASE 1)
 
 Fixture brief-carrying body.
 
