@@ -3,6 +3,15 @@
 Thanks for your interest. Nescio is a configuration framework for Claude Code —
 mostly Markdown (agents, skills, memory) plus small Python glue.
 
+## Working on this repo from another harness
+
+If you are an agent working on this repository's own source under a harness
+other than Claude Code (Codex CLI, OpenCode, etc.), read `AGENTS.md` first
+(upstream checkout only; derived instances do not receive it) —
+it is a standalone contributor brief for exactly that case and is not loaded
+by Claude Code. It points back here for the ground rules below rather than
+repeating them.
+
 ## Ground rules
 
 - **Portable and self-contained.** No hard dependency on a specific plugin,
@@ -60,13 +69,18 @@ and it is **a courtesy, not a gate**.
    job, which is advisory and deliberately not a required check — so drift is
    visible to the people who can fix it without standing between a contribution
    and the merge button.
-5. **Run both suites.** There are two unittest roots; `discover -s tests` does
-   **not** reach the second one:
+5. **Run the suites.** There are four unittest roots; `discover -s tests` does
+   **not** reach the other three:
 
    ```
    PYTHONPATH=scripts python -m unittest discover -s tests
    python -m unittest discover -s docs_site
+   python -m unittest discover -s brand
+   python -m unittest discover -s harnesses
    ```
+
+   `tests/` is the required CI job. `harnesses/` (the Codex generator parity
+   tests) runs in the non-required `docs-tests` job.
 
    The `docs_site` suite and `mkdocs build` require the **functional** roster on
    disk — the catalog is pinned to functional names by design — so if you have

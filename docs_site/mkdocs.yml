@@ -132,3 +132,4 @@ nav:
   - Commands: commands.md
   - Hooks: hooks.md
   - Lifecycle: lifecycle.md
+  - Outside Claude Code: outside-claude-code.md
