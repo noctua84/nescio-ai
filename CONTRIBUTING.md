@@ -147,6 +147,12 @@ so the session effort (settings `effortLevel`, `--effort`) governs the orchestra
 Create `skills/<name>/SKILL.md` with `name` / `description` frontmatter and the
 capability's instructions. It's discovered by name and loaded on demand.
 
+Then add the name to a group in `SKILL_GROUPS` in `docs_site/catalog_groups.py`. A
+skill missing from every group still builds, but lands under "Other" with a
+warning. Regenerate the catalog with `python docs_site/gen_catalog.py` and commit
+the pages it rewrites (`docs_site/docs/skills.md`, and any others that change).
+The docs build refuses a stale page, so skip the regeneration and it fails.
+
 ## Changing behavior
 
 Agents are prompts, so verify a change by **exercising it**, not just reading it —
