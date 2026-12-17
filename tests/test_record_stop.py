@@ -369,6 +369,68 @@ class BuildRecordTest(unittest.TestCase):
         self.assertIn("repo_root", rec)
 
 
+class ModelAndContextWindowTest(unittest.TestCase):
+    """`model` and `context_window_size` from the Stop event (both optional)."""
+
+    def test_model_as_plain_string(self):
+        rec = rs.build_record({"model": "claude-opus-5-5"})
+        self.assertEqual(rec["model"], "claude-opus-5-5")
+
+    def test_model_as_object_uses_its_id(self):
+        rec = rs.build_record(
+            {"model": {"id": "claude-opus-5-5", "display_name": "Opus"}}
+        )
+        self.assertEqual(rec["model"], "claude-opus-5-5")
+
+    def test_malformed_or_absent_model_is_none(self):
+        cases = {
+            "absent": {},
+            "none": {"model": None},
+            "dict without id": {"model": {"display_name": "Opus"}},
+            "dict with int id": {"model": {"id": 5}},
+            "dict with none id": {"model": {"id": None}},
+            "int": {"model": 42},
+            "list": {"model": ["claude-opus-5-5"]},
+        }
+        for label, event in cases.items():
+            with self.subTest(label):
+                rec = rs.build_record(event)
+                self.assertIn("model", rec)
+                self.assertIsNone(rec["model"])
+
+    def test_context_window_size_int(self):
+        rec = rs.build_record({"context_window": {"context_window_size": 200000}})
+        self.assertEqual(rec["context_window_size"], 200000)
+        self.assertIs(type(rec["context_window_size"]), int)
+
+    def test_malformed_or_absent_context_window_size_is_none(self):
+        cases = {
+            "absent": {},
+            "context_window none": {"context_window": None},
+            "context_window list": {"context_window": [200000]},
+            "context_window str": {"context_window": "200000"},
+            "context_window int": {"context_window": 200000},
+            "size missing": {"context_window": {}},
+            "size none": {"context_window": {"context_window_size": None}},
+            "size bool": {"context_window": {"context_window_size": True}},
+            "size str": {"context_window": {"context_window_size": "200000"}},
+            "size float": {"context_window": {"context_window_size": 200000.0}},
+        }
+        for label, event in cases.items():
+            with self.subTest(label):
+                rec = rs.build_record(event)
+                self.assertIn("context_window_size", rec)
+                self.assertIsNone(rec["context_window_size"])
+
+    def test_both_keys_present_and_ordered_between_prompt_id_and_transcript_path(self):
+        rec = rs.build_record({})
+        keys = list(rec)
+        self.assertEqual(
+            keys[keys.index("prompt_id"):keys.index("transcript_path") + 1],
+            ["prompt_id", "model", "context_window_size", "transcript_path"],
+        )
+
+
 class GitBranchTest(unittest.TestCase):
     @staticmethod
     def _has_git():
@@ -728,6 +790,49 @@ class MainTest(unittest.TestCase):
                 rec = json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])
                 self.assertEqual(rec["transcript_path"], "/tmp/sess/abc.jsonl")
                 self.assertEqual(Path(rec["repo_root"]), Path(work))
+            finally:
+                if saved is None:
+                    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                else:
+                    os.environ["CLAUDE_CONFIG_DIR"] = saved
+
+    def test_records_model_and_context_window_size_end_to_end(self):
+        with tempfile.TemporaryDirectory() as cfg, tempfile.TemporaryDirectory() as work:
+            saved = os.environ.get("CLAUDE_CONFIG_DIR")
+            os.environ["CLAUDE_CONFIG_DIR"] = cfg
+            try:
+                event = {"session_id": "mc1", "cwd": work,
+                         "model": {"id": "claude-opus-5-5", "display_name": "Opus"},
+                         "context_window": {"context_window_size": 200000},
+                         "last_assistant_message": "done"}
+                self.assertEqual(self._run_main(json.dumps(event)), 0)
+                files = list((Path(cfg) / "learning-trail").glob("*.jsonl"))
+                self.assertEqual(len(files), 1)
+                rec = json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])
+                self.assertEqual(rec["model"], "claude-opus-5-5")
+                self.assertEqual(rec["context_window_size"], 200000)
+            finally:
+                if saved is None:
+                    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                else:
+                    os.environ["CLAUDE_CONFIG_DIR"] = saved
+
+    def test_malformed_model_and_context_window_still_record(self):
+        # Malformed shapes must neither raise nor drop the record.
+        with tempfile.TemporaryDirectory() as cfg, tempfile.TemporaryDirectory() as work:
+            saved = os.environ.get("CLAUDE_CONFIG_DIR")
+            os.environ["CLAUDE_CONFIG_DIR"] = cfg
+            try:
+                event = {"session_id": "mc2", "cwd": work,
+                         "model": [1, 2], "context_window": "big",
+                         "last_assistant_message": "done"}
+                self.assertEqual(self._run_main(json.dumps(event)), 0)
+                files = list((Path(cfg) / "learning-trail").glob("*.jsonl"))
+                self.assertEqual(len(files), 1)
+                rec = json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])
+                self.assertEqual(rec["session_id"], "mc2")
+                self.assertIsNone(rec["model"])
+                self.assertIsNone(rec["context_window_size"])
             finally:
                 if saved is None:
                     os.environ.pop("CLAUDE_CONFIG_DIR", None)
