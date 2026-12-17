@@ -184,7 +184,11 @@ def repo_key(git_root_path: str) -> str:
 
 
 def build_record(event: dict, *, now: datetime | None = None) -> dict:
-    """Turn a Stop event into the JSONL record. Absent fields degrade to empty.
+    """Turn a Stop event into the JSONL record.
+
+    Absent string fields (`session_id`, `git_branch`, `message_preview`) degrade
+    to "". `prompt_id`, `model`, `context_window_size` and `transcript_path`
+    degrade to None.
 
     `git_root` stays the worktree the turn happened in — useful context — while
     `repo_root` carries the durable repository identity. `transcript_path` is
