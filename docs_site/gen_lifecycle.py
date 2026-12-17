@@ -34,6 +34,7 @@ top-level, repo-root ``sys.path`` insert, so the docs build does require
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 # Top-level, not function-level, on purpose. MkDocs loads hook modules with
@@ -97,7 +98,7 @@ SECTION_ANCHORS: dict[str, tuple[str, str]] = {
     ),
     "discovery_brief_carrying": (
         "heading",
-        "### Carry the Discovery Brief (every dispatch, no exceptions)",
+        "### Carry the Discovery Brief (every dispatch after PHASE 1)",
     ),
     "routing_quality_gate": ("paragraph", "**Routing quality gate.**"),
 }
@@ -391,6 +392,9 @@ def render_lifecycle(repo_dir: Path = REPO_DIR) -> tuple[str, list[str]]:
 
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke check
+    # Windows consoles default to cp1252; the page has arrows and em dashes.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     page, page_warnings = render_lifecycle()
     print(page)
     for warning in page_warnings:
