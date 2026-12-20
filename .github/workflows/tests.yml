@@ -388,6 +388,32 @@ jobs:
       # ImportError; gating the whole module on the install would take
       # MaterialPinTest and CrewRosterTest down with a PyPI outage.
       - run: python -m unittest discover -s docs_site -p "test_site_*.py" -v
+      # harnesses/ IS THE FOURTH UNITTEST ROOT: THE GENERATED CODEX OUTPUT AND
+      # ITS PARITY TEST. These two steps keep harnesses/codex/agents/ equal to
+      # what scripts/gen_codex_agents.py renders from agents/*.md, and the
+      # README and mapping.toml in agreement with it.
+      #
+      # WHY THIS JOB AND NOT THE REQUIRED `tests` JOB ABOVE: the Codex files are
+      # a best-effort convenience mirror. Claude Code is the reference harness
+      # (ADR 0008), the mirror has not been tested against a real Codex install,
+      # and refreshing it is one command. Making a charter edit fail the required
+      # check until that command has been run would tax every contributor,
+      # including those who have never used Codex, to protect output nobody has
+      # run (D5 / ADR 0008 decision 7). Drift is reported here, after merge, and
+      # fixed with `python scripts/gen_codex_agents.py`. It is deliberately NOT a
+      # merge gate, and `harnesses` is recorded as `False` in
+      # docs_site/test_ci_coverage.py::_GATES_PULL_REQUESTS to say so. A stale
+      # builder render still reds the required job, through test_render_tiers.py;
+      # `--check` reports it here too, as exit 2, because it renders first.
+      #
+      # LAST IN THE JOB, DELIBERATELY. Codex drift is routine (any charter edit
+      # makes these red until the generator is re-run), and a red step skips
+      # every step after it. Placed here, they cannot hide the docs-site steps
+      # above, which guard the roster and the built site: those have already run.
+      # Both steps are stdlib-only, so they need nothing the installs did and
+      # carry no `if:`.
+      - run: python -m unittest discover -s harnesses -v
+      - run: python scripts/gen_codex_agents.py --check
 
   # `uv.lock` records the project's own version, so it drifts from pyproject.toml
   # on every release. release-please keeps it in step via `extra-files` in
