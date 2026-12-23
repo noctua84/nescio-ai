@@ -42,6 +42,7 @@ from pathlib import Path
 import record_stop as rs  # noqa: E402
 from dream_nudge import dream_nudge  # noqa: E402
 from memory_trigger_nudge import trigger_nudge  # noqa: E402
+from qa_override_nudge import override_nudge  # noqa: E402
 
 try:
     NUDGE_THRESHOLD = int(os.environ.get("CLAUDE_HARVEST_NUDGE_THRESHOLD", "20"))
@@ -198,6 +199,10 @@ def main() -> int:
         dream = dream_nudge(event)
         if dream:
             print(dream)
+        # Another independent subject: QA overrides logged by the PR gate.
+        override = override_nudge(event)
+        if override:
+            print(override)
     except Exception:
         return 0
     return 0
