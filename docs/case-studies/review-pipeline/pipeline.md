@@ -39,8 +39,9 @@ the merge. It lives in `github-action/` and is installed into other repositories
 | `github-action/scripts/claude-review/*.sh` | The five shell steps, tested directly. Edit these. |
 | `scripts/build_review_core.py` | Inlines the scripts into the template. `--check` fails CI when the output is stale. |
 | `github-action/claude-review-core.yml` | **Generated.** The single file consumers run. |
-| `github-action/claude-review-automatic.snippet.yml` | A job to paste into a repo's CI workflow so the review runs after CI is green. |
-| `github-action/claude-code-review.yml` | A manual `workflow_dispatch` wrapper for re-running a review on one PR. |
+| `.github/workflows/claude-review-core.yml` | **Generated mirror** of the core, for this repo only. Written and checked with `build_review_core.py [--check] --mirror <path>`; the flag is opt-in so the shipped generator never writes `.github/` downstream. |
+| `github-action/claude-review-automatic.snippet.yml` | A job to paste into a repo's CI workflow so the review runs after CI is green. Skips fork PRs. |
+| `github-action/claude-code-review.yml` | A manual `workflow_dispatch` wrapper for re-running a review on one PR. It waits for CI's non-review jobs only, so a dead review can't block its own recovery. |
 | `scripts/install_github_action.py` | Copies the core and the wrapper into a target repo and seeds `.claude/memory/review-learnings/`. |
 
 ---
@@ -159,6 +160,28 @@ reviews.
   with `uses: <org>/<repo>/.github/workflows/<file>@v1`. Because the core is a
   single generated file, re-syncing a fork means copying one file and keeping the
   fork's own deliberate changes.
+
+### This repo (dogfooding)
+
+- **Wiring:** job `claude-review` (`name: Claude Code Review`) in
+  `.github/workflows/tests.yml`, with `needs: [tests, lint, lockfile]` and
+  `max_turns: 50`. It calls the mirror at `.github/workflows/claude-review-core.yml`.
+- **Skipped PRs:** drafts, fork PRs, `dependabot[bot]` and `github-actions[bot]`,
+  `release-please--*` branches, and the `skip-claude-review` label. `tests.yml`
+  also triggers on `ready_for_review`.
+- **Concurrency:** one group per PR cancels superseded PR runs only. Push,
+  schedule and dispatch runs are never cancelled.
+- **Manual wrapper:** `.github/workflows/claude-code-review.yml`, installed with
+  the installer's substitution so it polls the workflow `tests` rather than `CI`.
+  It ignores `Claude Code Review` and `Claude Code Review / *` when judging CI;
+  that name must match the automatic job's `name:`.
+- **Drift:** CI runs `build_review_core.py --check --mirror
+  .github/workflows/claude-review-core.yml`. Both generated cores are excluded
+  from the module gate.
+- **Verdict:** advisory. `merge-gate` exits 0 either way, and main's only
+  required check is `tests`.
+- **Self-review:** a PR that edits the core is reviewed by its edited version.
+  See the open items in [optimizations.md](optimizations.md#open-items).
 
 ---
 
