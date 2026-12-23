@@ -8,7 +8,9 @@ Contract (plan A10 / TA6):
   at most 5 ``<ts> <kind> — <reason>`` lines plus "(+K older)", and a closing
   hint to run the reviewer;
 - the watermark advances, so the next session is silent;
-- a corrupt log or watermark yields "" and nothing ever raises;
+- a corrupt log yields ""; a corrupt watermark reads as offset 0, so the
+  entries repeat once and the rewritten watermark silences the next call;
+  nothing ever raises;
 - ``harvest_nudge.main`` prints the block in addition to its other reminders.
 
 Each test builds its own throwaway git repo.
@@ -208,13 +210,27 @@ class OverrideNudgeCorruptionTest(_RepoCase):
         self.log.mkdir()
         self._assert_silent()
 
-    def test_corrupt_watermark_returns_empty(self):
-        # Plan TA6: "a corrupt log or watermark -> '' with no raise".
+    def test_corrupt_watermark_repeats_once(self):
+        # Plan TA6 as amended by the user: a corrupt watermark must not be
+        # silent. It reads as offset 0, so the logged overrides are repeated
+        # once, the watermark is rewritten to a valid offset, and the next
+        # session is silent again. Nothing raises.
         self._append(self._entry(1))
         for name, data in {"text": "not-an-offset", "binary": "\x00\x01",
                            "negative": "-5", "empty": ""}.items():
             with self.subTest(case=name):
                 self.seen.write_text(data, encoding="utf-8")
+                try:
+                    result = qon.override_nudge(self._event())
+                except Exception as exc:  # pragma: no cover
+                    self.fail(f"override_nudge raised {exc!r}")
+                self.assertTrue(result.startswith("1 QA override(s)"), result)
+                self.assertIn("reason-01", result)
+
+                raw = self.seen.read_text(encoding="utf-8").strip()
+                self.assertRegex(raw, r"^\d+$")
+                self.assertEqual(int(raw), self.log.stat().st_size)
+
                 self._assert_silent()
 
     def test_watermark_that_is_a_directory_never_raises(self):
