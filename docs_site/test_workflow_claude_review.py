@@ -32,6 +32,7 @@ Run from the repo root:
 
 from __future__ import annotations
 
+import re
 import shlex
 import sys
 import unittest
@@ -73,6 +74,156 @@ def _load(path):
 def _needs(job: dict) -> list[str]:
     needs = job.get("needs", [])
     return [needs] if isinstance(needs, str) else list(needs)
+
+
+def _excluded_review_names(wrapper_text: str) -> tuple[list[str], list[str]]:
+    """Job names the wrapper's wait-for-ci drops: (exact, `<name> / ` prefix)."""
+    exact = re.findall(r'\.name\s*!=\s*"([^"]+)"', wrapper_text)
+    prefix = re.findall(r'startswith\("([^"]+) / "\)', wrapper_text)
+    return exact, prefix
+
+
+# --- a minimal evaluator for GitHub Actions `${{ }}` expressions --------------
+#
+# Enough of the language to evaluate a workflow's `concurrency:` block for a
+# given event: literals, dotted context paths, `!`, `==`/`!=`, `&&`/`||` (which
+# return an operand, as in GitHub), parentheses and `format()`. Anything else
+# raises, so a construct it does not know fails the test instead of being
+# silently misread.
+
+_TOKEN = re.compile(
+    r"\s*(?:(?P<op>\|\||&&|==|!=|!|\(|\)|,)"
+    r"|'(?P<str>(?:[^']|'')*)'"
+    r"|(?P<num>\d+)"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*))"
+)
+
+
+def _truthy(value) -> bool:
+    return value not in (None, False, 0, "")
+
+
+def _as_string(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+class _Expr:
+    def __init__(self, text: str, context: dict):
+        self.tokens = []
+        pos = 0
+        text = text.strip()
+        while pos < len(text):
+            m = _TOKEN.match(text, pos)
+            if not m or m.end() == pos:
+                raise AssertionError(f"cannot tokenise expression at {text[pos:]!r}")
+            kind = m.lastgroup
+            raw = m.group(kind)
+            self.tokens.append((kind, raw.replace("''", "'") if kind == "str" else raw))
+            pos = m.end()
+        self.i = 0
+        self.context = context
+
+    def evaluate(self):
+        value = self._or()
+        if self.i != len(self.tokens):
+            raise AssertionError(f"trailing tokens {self.tokens[self.i:]}")
+        return value
+
+    def _peek(self):
+        return self.tokens[self.i] if self.i < len(self.tokens) else (None, None)
+
+    def _take(self, raw=None):
+        tok = self._peek()
+        if tok[0] is None or (raw is not None and tok[1] != raw):
+            raise AssertionError(f"expected {raw!r}, got {tok}")
+        self.i += 1
+        return tok
+
+    def _or(self):
+        value = self._and()
+        while self._peek() == ("op", "||"):
+            self._take()
+            right = self._and()
+            value = value if _truthy(value) else right
+        return value
+
+    def _and(self):
+        value = self._unary()
+        while self._peek() == ("op", "&&"):
+            self._take()
+            right = self._unary()
+            value = right if _truthy(value) else value
+        return value
+
+    def _unary(self):
+        if self._peek() == ("op", "!"):
+            self._take()
+            return not _truthy(self._unary())
+        return self._compare()
+
+    def _compare(self):
+        left = self._primary()
+        if self._peek() in (("op", "=="), ("op", "!=")):
+            op = self._take()[1]
+            right = self._primary()
+            if isinstance(left, str) and isinstance(right, str):
+                left, right = left.lower(), right.lower()  # GitHub ignores case
+            return (left == right) if op == "==" else (left != right)
+        return left
+
+    def _primary(self):
+        kind, raw = self._take()
+        if (kind, raw) == ("op", "("):
+            value = self._or()
+            self._take(")")
+            return value
+        if kind == "str":
+            return raw
+        if kind == "num":
+            return int(raw)
+        if kind == "name":
+            if raw in ("true", "false"):
+                return raw == "true"
+            if raw == "null":
+                return None
+            if self._peek() == ("op", "("):
+                return self._call(raw)
+            if raw.split(".", 1)[0] not in ("github",):
+                raise AssertionError(f"unsupported context {raw!r}")
+            return self.context.get(raw)
+        raise AssertionError(f"unexpected token {raw!r}")
+
+    def _call(self, func):
+        self._take("(")
+        args = [self._or()]
+        while self._peek() == ("op", ","):
+            self._take()
+            args.append(self._or())
+        self._take(")")
+        if func != "format":
+            raise AssertionError(f"unsupported function {func}()")
+        out = args[0]
+        for n, arg in enumerate(args[1:]):
+            out = out.replace("{%d}" % n, _as_string(arg))
+        return out
+
+
+def _evaluate_field(value, context: dict):
+    """Value of a workflow field for `context`: literal, or `${{ }}` template."""
+    if not isinstance(value, str):
+        return value
+    whole = re.fullmatch(r"\s*\$\{\{((?:(?!\}\}).)*)\}\}\s*", value, re.S)
+    if whole:
+        return _Expr(whole.group(1), context).evaluate()
+    return re.sub(
+        r"\$\{\{(.*?)\}\}",
+        lambda m: _as_string(_Expr(m.group(1), context).evaluate()),
+        value,
+    )
 
 
 class ManualWrapperTest(unittest.TestCase):
@@ -117,6 +268,17 @@ class ClaudeReviewJobTest(unittest.TestCase):
     def setUp(self) -> None:
         self.assertIn(_JOB, self.jobs, f"tests.yml has no `{_JOB}` job")
         self.job = self.jobs[_JOB]
+
+    def test_job_name_is_the_name_the_local_wrapper_excludes(self):
+        """The manual wrapper judges CI minus this job (exact name and `<name> / *`).
+
+        A mismatch makes a dead review block the very recovery path the
+        wrapper exists for.
+        """
+        exact, prefix = _excluded_review_names(_LOCAL_WRAPPER.read_text(encoding="utf-8"))
+        self.assertIn("name", self.job, f"`{_JOB}` has no `name:`")
+        self.assertEqual(exact, [self.job["name"]], "exact-name exclusion")
+        self.assertEqual(prefix, [self.job["name"]], "` / ` child-prefix exclusion")
 
     def test_job_calls_the_local_core(self):
         self.assertEqual(self.job.get("uses"), _CORE_USES)
@@ -226,6 +388,77 @@ class ClaudeReviewJobTest(unittest.TestCase):
             ".github/workflows/claude-review-core.yml",
         ]
         self.assertIn(wanted, commands)
+
+
+def _event(name: str, run_id: str, pr: int | None = None) -> dict:
+    context = {
+        "github.workflow": "tests",
+        "github.event_name": name,
+        "github.run_id": run_id,
+    }
+    if pr is not None:
+        context["github.event.pull_request.number"] = pr
+    return context
+
+
+class ConcurrencyTest(unittest.TestCase):
+    """tests.yml's workflow-level `concurrency:`, evaluated per event.
+
+    The core has no concurrency of its own; the caller must cancel a
+    superseded PR run, review included. Runs that are not for a PR must never
+    be cancelled or cancel each other, so main keeps one full run per commit.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.block = _load(_TESTS_YML).get("concurrency")
+
+    def setUp(self) -> None:
+        self.assertIsInstance(self.block, dict, "tests.yml has no workflow-level `concurrency:` block")
+        self.assertIn("group", self.block)
+        self.assertIn("cancel-in-progress", self.block)
+
+    def group(self, context: dict) -> str:
+        value = _evaluate_field(self.block["group"], context)
+        self.assertIsInstance(value, str)
+        self.assertTrue(value, "empty concurrency group")
+        return value
+
+    def cancels(self, context: dict) -> bool:
+        return _truthy(_evaluate_field(self.block["cancel-in-progress"], context))
+
+    def test_runs_for_the_same_pr_share_a_group(self):
+        self.assertEqual(
+            self.group(_event("pull_request", "1001", pr=5)),
+            self.group(_event("pull_request", "1002", pr=5)),
+        )
+
+    def test_runs_for_different_prs_do_not_share_a_group(self):
+        self.assertNotEqual(
+            self.group(_event("pull_request", "1001", pr=5)),
+            self.group(_event("pull_request", "1001", pr=6)),
+        )
+
+    def test_non_pr_runs_each_get_their_own_group(self):
+        for name in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=name):
+                self.assertNotEqual(
+                    self.group(_event(name, "1001")), self.group(_event(name, "1002"))
+                )
+
+    def test_non_pr_runs_never_share_a_group_with_a_pr(self):
+        """A push whose run id equals a PR number must not land in that PR's group."""
+        pr_groups = {self.group(_event("pull_request", str(n), pr=n)) for n in (5, 1001)}
+        for name in ("push", "schedule", "workflow_dispatch"):
+            for run_id in ("5", "1001"):
+                with self.subTest(event=name, run_id=run_id):
+                    self.assertNotIn(self.group(_event(name, run_id)), pr_groups)
+
+    def test_cancel_in_progress_only_for_pull_request(self):
+        self.assertTrue(self.cancels(_event("pull_request", "1001", pr=5)))
+        for name in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=name):
+                self.assertFalse(self.cancels(_event(name, "1001")))
 
 
 if __name__ == "__main__":

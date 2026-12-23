@@ -144,9 +144,13 @@ class CheckModeTest(_TmpGa):
 class MirrorTest(_TmpGa):
     """`--mirror PATH`: opt-in second copy of the generated core.
 
-    Every path here is under the temp dir. The real `.github/` is never read
-    or written: `tests/` ships to derived instances, which have no `.github/`
-    of ours and may hold an installed core the generator must never touch.
+    Every path the generator is pointed at is under the temp dir, and the real
+    `.github/` is never written: `tests/` ships to derived instances, which
+    have no `.github/` of ours and may hold an installed core the generator
+    must never touch. The one read is in
+    `test_write_without_mirror_writes_only_the_core`, which snapshots the real
+    mirror only if it exists, to prove a run without `--mirror` leaves it
+    unchanged; downstream, where it is absent, that comparison is skipped.
     The mirror is deliberately NOT named `claude-review-core.yml`, so a
     message naming the core can be told apart from one naming the mirror.
     """
@@ -251,6 +255,35 @@ class MirrorTest(_TmpGa):
         self.assertEqual(self._files(), before, "nothing may be written, core included")
         self.assertFalse(self.wf.exists(), "the parent must not be created")
         self.assertNotIn("wrote", out)
+
+    def _assert_directory_mirror_refused(self, argv):
+        self.wf.mkdir()
+        before = self._files()
+        code, out, err = _run_main(argv + ["--mirror", str(self.wf)], self.ga)
+        self.assertEqual(code, 2, err)
+        lines = err.strip().splitlines()
+        self.assertEqual(len(lines), 1, f"want a one-line error, got:\n{err}")
+        self.assertIn(str(self.wf), lines[0])
+        self.assertIn("directory", lines[0])
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("stale", err)
+        self.assertEqual(self._files(), before, "nothing may be written, core included")
+        self.assertTrue(self.wf.is_dir())
+        self.assertEqual(list(self.wf.iterdir()), [], "nothing may be created inside it")
+        self.assertNotIn("wrote", out)
+
+    def test_write_with_a_directory_mirror_fails_before_writing_anything(self):
+        # A stale core: a write that slipped through would change it.
+        self.core.write_text("old core\n", encoding="utf-8", newline="\n")
+        self._assert_directory_mirror_refused([])
+
+    def test_check_with_a_directory_mirror_is_a_usage_error_not_a_verdict(self):
+        # The core is current, so anything but 2 means the bad PATH was judged.
+        self._assert_directory_mirror_refused(["--check"])
+
+    def test_check_with_a_directory_mirror_and_a_stale_core_still_exits_2(self):
+        self.core.write_text("old core\n", encoding="utf-8", newline="\n")
+        self._assert_directory_mirror_refused(["--check"])
 
     def test_cli_mirror_path_is_resolved_against_the_cwd(self):
         # Through the real CLI against the real github-action/ (which ships);
