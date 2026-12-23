@@ -23,10 +23,25 @@ Usage (from the repo root):
     python scripts/build_review_core.py           write the generated core (LF)
     python scripts/build_review_core.py --check   write nothing; exit 1 when the
                                                   committed core is stale
+    python scripts/build_review_core.py --mirror PATH
+                                                  also write the same text to PATH
+    python scripts/build_review_core.py --check --mirror PATH
+                                                  exit 1 when the core OR PATH is
+                                                  stale or missing; names which
+
+--mirror is strictly opt-in and has no default. A reusable workflow must live in
+.github/workflows/ to be called, so a repo that runs its own shipped review core
+keeps a mirror of it there (the brain does:
+`--mirror .github/workflows/claude-review-core.yml`). But `.github/` is not
+framework-owned: a derived instance may have an installed core there that
+`scripts/install_github_action.py` legitimately rewrote (api-key auth, a CI
+name), so the generator must never touch that path unless asked. PATH is
+resolved against the current directory; its parent directory must already exist
+(the generator fails with exit 2, before writing anything, if it does not).
 
 Exit status: 0 on success / up to date, 1 from --check when stale, 2 on a
 build error (missing script, unreferenced script, `${{` in a script, a marker
-outside a `run: |` block, ...).
+outside a `run: |` block, a missing --mirror parent directory, ...).
 """
 from __future__ import annotations
 
@@ -140,10 +155,34 @@ def _write_lf(path: Path, text: str) -> None:
         fh.write(text)
 
 
+def _stale_report(label: str, target: Path, expected: str, rerun: str) -> bool:
+    """True when `target` differs from `expected` (or is unreadable); report it."""
+    try:
+        current = _lf(target.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
+        current = None
+    if current == expected:
+        return False
+    print(f"build_review_core: {label} is stale; run `{rerun}` and commit the result.",
+          file=sys.stderr)
+    if current is not None:
+        diff = list(difflib.unified_diff(
+            current.split("\n"), expected.split("\n"),
+            "committed", "generated", n=0, lineterm=""))
+        for d in diff[:20]:
+            print(d.encode("ascii", "replace").decode("ascii"), file=sys.stderr)
+        if len(diff) > 20:
+            print(f"... ({len(diff) - 20} more diff lines)", file=sys.stderr)
+    return True
+
+
 def main(argv: list[str] | None = None, ga: Path = GA) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true",
                     help="write nothing; exit 1 if the committed core differs")
+    ap.add_argument("--mirror", type=Path, metavar="PATH", default=None,
+                    help="also write (or with --check, verify) the same text at PATH; "
+                         "opt-in, no default")
     args = ap.parse_args(argv)
     try:
         expected = build(ga)
@@ -151,27 +190,23 @@ def main(argv: list[str] | None = None, ga: Path = GA) -> int:
         print(f"build_review_core: error: {exc}", file=sys.stderr)
         return 2
     target = ga / OUTPUT_NAME
+    mirror: Path | None = args.mirror
     if args.check:
-        try:
-            current = _lf(target.read_bytes().decode("utf-8"))
-        except (OSError, UnicodeDecodeError):
-            current = None
-        if current == expected:
-            return 0
-        print(f"build_review_core: {OUTPUT_NAME} is stale; "
-              "run `python scripts/build_review_core.py` and commit the result.",
-              file=sys.stderr)
-        if current is not None:
-            diff = list(difflib.unified_diff(
-                current.split("\n"), expected.split("\n"),
-                "committed", "generated", n=0, lineterm=""))
-            for d in diff[:20]:
-                print(d.encode("ascii", "replace").decode("ascii"), file=sys.stderr)
-            if len(diff) > 20:
-                print(f"... ({len(diff) - 20} more diff lines)", file=sys.stderr)
-        return 1
+        rerun = "python scripts/build_review_core.py"
+        stale = _stale_report(OUTPUT_NAME, target, expected, rerun)
+        if mirror is not None:
+            stale |= _stale_report(str(mirror), mirror, expected,
+                                   f"{rerun} --mirror {mirror}")
+        return 1 if stale else 0
+    if mirror is not None and not mirror.parent.is_dir():
+        print(f"build_review_core: error: --mirror directory {mirror.parent} "
+              "does not exist", file=sys.stderr)
+        return 2
     _write_lf(target, expected)
     print(f"wrote {target}")
+    if mirror is not None:
+        _write_lf(mirror, expected)
+        print(f"wrote {mirror}")
     return 0
 
 
