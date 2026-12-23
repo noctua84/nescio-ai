@@ -9,7 +9,12 @@ printing. It returns values and raises `InputError` on bad input.
 module; this module never imports it.
 
 Only `failure` counts as failing: `cancelled` and `skipped` do not (see
-`parse_needs`).
+`parse_needs`). One refinement: a job that was cancelled in a run where
+something else failed keeps whatever the open issue last reported for it
+(`carry_cancelled`). Without that, a cancelled job drops out of the failing set,
+the set "changes", the issue gets a comment, and the next run (job back, failing
+again) comments once more: a flap. A run with no failure at all and some job
+cancelled is inconclusive and never reaches `decide`.
 
 What it does, given the set of failing jobs F and the oldest open labelled issue:
 
@@ -119,6 +124,21 @@ def parse_needs(needs_json: str) -> tuple[list[str], list[str]]:
         elif result == "cancelled":
             cancelled.append(name)
     return sorted(failing), sorted(cancelled)
+
+
+def carry_cancelled(
+    failing: list[str], cancelled: list[str], previous_set: frozenset[str] | None
+) -> list[str]:
+    """`failing` plus the cancelled jobs the open issue already reported, sorted.
+
+    A cancelled job proves nothing either way, so its last-reported state stands:
+    `failing | (previous_set & cancelled)`. With no previous set (no open issue,
+    or an issue without a marker) there is nothing to carry and `failing` is
+    returned unchanged.
+    """
+    if previous_set is None:
+        return list(failing)
+    return sorted(set(failing) | (previous_set & set(cancelled)))
 
 
 def format_marker(failing: list[str] | frozenset[str]) -> str:
