@@ -834,8 +834,13 @@ class MainExitCodeTests(unittest.TestCase):
         gh = self._assert_clean_exit(env, _FakeGh(), cmh.EXIT_BAD_INPUT)
         self.assertEqual(gh.writes(), [])
 
-    def test_non_hex_sha_exits_2_without_gh(self):
-        for bad in ("not-a-sha", "zzzzzzz", "abc12", SHA + "0", f"{SHA[:7]} --repo x"):
+    def test_non_hex_or_not_full_length_sha_exits_2_without_gh(self):
+        # A short sha would never equal the 40-char main tip, so it must be
+        # refused rather than silently treated as a stale run.
+        for bad in (
+            "not-a-sha", "zzzzzzz", "abc12", SHA + "0", f"{SHA[:7]} --repo x",
+            SHA[:7], SHA[:39], SHA + "\n",
+        ):
             with self.subTest(sha=bad):
                 env = _env(_needs(lint="failure"), SHA=bad)
                 gh = self._assert_clean_exit(env, _FakeGh(), cmh.EXIT_BAD_INPUT)
