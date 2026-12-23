@@ -8,8 +8,19 @@ name: tests
 # against a fresh runner image is a feature, not noise. Deliberately NOT done:
 # narrowing `push:` to `branches: [main]`, which would silently change when
 # `tests` and `lockfile` run. The main-only condition lives on each job that
-# wants it, as a job-level `if:` -- `docs-tests` and `roadmap` carry the same
-# expression, and they are the only jobs that carry one at all.
+# wants it, as a job-level `if:` -- `docs-tests`, `roadmap` and `codex-mirror`
+# carry the same expression. `main-health` carries one of a different kind
+# (main-only, and `always()` so it still runs when the jobs it reports on are
+# red); see it below.
+#
+# RELEASE-PR SKIP. `docs-tests`, `roadmap`, `codex-mirror` and `main-health` do
+# not run on the merge commit of a release-please PR. A release PR only combines work that was
+# each already merged to main and checked there, so a second run on the release
+# commit tells nobody anything new. The condition requires BOTH the commit author
+# (`github-actions[bot]`) and a subject starting `chore(main): release`, so a
+# human commit that happens to carry that title still runs everything. The
+# `tests` and `lockfile` jobs are untouched: `tests` is the required check, and
+# `lockfile` is what proves release-please's own edit to the lockfile is sound.
 on:
   push:
   pull_request:
@@ -284,9 +295,12 @@ jobs:
   # commit.
   docs-tests:
     if: >-
-      github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+      !(github.event_name == 'push' &&
+      startsWith(github.event.head_commit.message, 'chore(main): release') &&
+      github.event.head_commit.author.name == 'github-actions[bot]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -421,8 +435,11 @@ jobs:
       # check until that command has been run would tax every contributor,
       # including those who have never used Codex, to protect output nobody has
       # run (D5 / ADR 0008 decision 7). Drift is reported here, after merge, and
-      # fixed with `python scripts/gen_codex_agents.py`. It is deliberately NOT a
-      # merge gate, and `harnesses` is recorded as `False` in
+      # the `codex-mirror` job below then opens (or updates) a bot PR that
+      # regenerates it with `python scripts/gen_codex_agents.py`. Merging that PR
+      # is what turns this step green again. It is deliberately STILL NOT a
+      # merge gate: the bot PR is a convenience, nobody is blocked on it, and
+      # `harnesses` is recorded as `False` in
       # docs_site/test_ci_coverage.py::_GATES_PULL_REQUESTS to say so. A stale
       # builder render still reds the required job, through test_render_tiers.py;
       # `--check` reports it here too, as exit 2, because it renders first.
@@ -485,9 +502,12 @@ jobs:
   # `workflow_dispatch` is how it gets re-armed.
   roadmap:
     if: >-
-      github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+      !(github.event_name == 'push' &&
+      startsWith(github.event.head_commit.message, 'chore(main): release') &&
+      github.event.head_commit.author.name == 'github-actions[bot]')
     runs-on: ubuntu-latest
     # Read-only, and no more. This job never opens a PR or applies a label; it
     # only reports. The script's narrow `--jq` projection is the privacy control
@@ -508,6 +528,313 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: PYTHONPATH=scripts python scripts/check_roadmap_drift.py
+
+  # THE CODEX MIRROR'S SELF-REPAIR. `docs-tests` above goes red on main whenever a
+  # charter edit leaves harnesses/codex/agents/*.toml stale, and the fix is one
+  # mechanical command. This job runs that command on main and opens a PR with the
+  # result, so the red does not wait for somebody to notice it. It is NOT a merge
+  # gate and must not become one (see the harnesses paragraph in `docs-tests`):
+  # nothing here blocks anybody, and a failure here is reported by `main-health`.
+  #
+  # IT BRANCHES ON THE EXIT CODE OF `gen_codex_agents.py --check`, because the
+  # codes mean different things:
+  #   0  in sync. If a refresh PR is still open it is now moot, so it is closed
+  #      with a comment and its branch deleted. Otherwise nothing happens.
+  #   2  generator error or STALE BUILDER TIERS. Regenerating cannot fix this: the
+  #      cure is `python scripts/render_tiers.py`, which edits agents/, i.e. a
+  #      charter change a human should make. The job fails with a pointer to it
+  #      and NEVER opens a PR, because a PR from the generator would either be
+  #      empty or paper over the real defect.
+  #   1  drift: stale, missing, or a STRAY .toml that no charter produces. The
+  #      generator writes files and never deletes one, so it fixes the first two
+  #      and cannot fix the third. That is why the job regenerates, then runs
+  #      `--check` AGAIN and looks for a diff: if it is still non-zero, or there
+  #      is nothing to commit, the cause is a stray file and the job fails naming
+  #      it rather than opening a PR that would not turn anything green. Stray
+  #      files are not auto-deleted; deleting is a judgement for a human.
+  #
+  # IT NEVER OVERWRITES A HUMAN. The branch is rebuilt from main's head every
+  # run and force-pushed, which is only safe while the bot is its sole author. If
+  # the tip of `bot/codex-mirror-refresh` is not bot-safe (see `tip_is_bot_safe`
+  # below), somebody has pushed to it: the job comments on the PR ONCE, fails,
+  # and does not push. The push also uses `--force-with-lease` pinned to
+  # the tip it inspected, so a push landing in between is refused, not clobbered.
+  #
+  # STALE RUNS. On a `push`, if `GITHUB_SHA` is no longer main's tip, a newer run
+  # exists, so this one exits 0 before touching anything: otherwise a slow run for
+  # an old commit could close the PR as "in sync" or force-push an old
+  # regeneration over a newer one. Best-effort: if the tip lookup fails the job
+  # carries on. The `concurrency` group below serialises the runs.
+  # When the regenerated files already equal the branch's, nothing is pushed at
+  # all, so a long-lived drift does not churn the branch on every push to main.
+  #
+  # WHY `gh workflow run` AFTER THE PUSH. A push or PR made with the default
+  # GITHUB_TOKEN does not trigger any workflow, so the bot PR would sit without
+  # the required `tests` check and could not be merged. `workflow_dispatch` is the
+  # one trigger the token IS allowed to fire, and a dispatched `tests` run posts
+  # its checks on the branch head SHA, which is the PR's head. That needs
+  # `actions: write`. The dispatched run also runs `docs-tests` (it fires on
+  # dispatch), so the PR shows the very job it is meant to turn green.
+  #
+  # THE JOB ENDS GREEN WHEN IT OPENS OR UPDATES A PR. The red is already shown by
+  # `docs-tests` and reported by `main-health`; turning this job red as well would
+  # say the same thing twice. It goes red only when it could not do its work.
+  #
+  # PERMISSIONS: `contents: write` to push the bot branch, `pull-requests: write`
+  # to open, comment on and close the PR, `actions: write` to dispatch. Public
+  # repo, public logs: the script prints the generator's own diff and nothing else
+  # of any consequence. No third-party action is used; `gh` and `git` only.
+  #
+  # No `unittest discover` step lives in this job, so docs_site/test_ci_coverage
+  # has nothing to say about its `if:`. Do not add one.
+  codex-mirror:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch') &&
+      !(github.event_name == 'push' &&
+      startsWith(github.event.head_commit.message, 'chore(main): release') &&
+      github.event.head_commit.author.name == 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    concurrency:
+      group: codex-mirror
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BRANCH=bot/codex-mirror-refresh
+          REPO="$GITHUB_REPOSITORY"
+          SRC="$(git rev-parse HEAD)"
+          BOT_NAME="github-actions[bot]"
+          BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          SUBJECT="chore(codex): regenerate Codex agent mirror"
+
+          open_pr() {
+            gh pr list --repo "$REPO" --head "$BRANCH" --state open \
+              --json number --jq '.[0].number // empty'
+          }
+          # Is commit $1 safe for the bot to overwrite? Yes if the bot authored it,
+          # or if it is GitHub's own "Update branch" merge of main into the branch
+          # sitting on top of a safe commit. That merge is what the PR page's button
+          # makes: committer "GitHub" <noreply@github.com>, exactly two parents, the
+          # second one already on origin/main (so it adds nothing a human wrote), the
+          # first the branch's previous tip. Walk first parents so repeated clicks
+          # stack. Anything else -- a human-authored commit, a merge made locally
+          # (committer is the human), a merge of a non-main commit -- is NOT safe.
+          # This guards against accidents, not forgery: a pusher can forge a
+          # committer, but anyone who can push can overwrite the branch anyway.
+          tip_is_bot_safe() {
+            local c="$1" n=0 parents
+            while [ "$n" -lt 20 ]; do
+              [ "$(git log -1 --format=%an "$c")" = "$BOT_NAME" ] && return 0
+              [ "$(git log -1 --format=%cn "$c")" = "GitHub" ] || return 1
+              [ "$(git log -1 --format=%ce "$c")" = "noreply@github.com" ] || return 1
+              read -r -a parents < <(git log -1 --format=%P "$c")
+              [ "${#parents[@]}" -eq 2 ] || return 1
+              git merge-base --is-ancestor "${parents[1]}" origin/main || return 1
+              c="${parents[0]}"
+              n=$((n + 1))
+            done
+            return 1
+          }
+          # Sets TIP (remote tip sha, empty if the branch does not exist),
+          # TIP_AUTHOR and TIP_SAFE (yes/no, per tip_is_bot_safe). ls-remote first,
+          # so the answer is the remote's, not a checkout-time snapshot.
+          inspect_remote() {
+            TIP="$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)"
+            TIP_AUTHOR=""
+            TIP_SAFE=yes
+            if [ -n "$TIP" ]; then
+              git fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+              TIP_AUTHOR="$(git log -1 --format=%an "$TIP")"
+              tip_is_bot_safe "$TIP" || TIP_SAFE=no
+            fi
+          }
+
+          # Stale-run guard (push only; see STALE RUNS above). Fail open: an
+          # unreadable tip means carry on.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            main_tip="$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null || true)"
+            if [[ "$main_tip" =~ ^[0-9a-f]{40}$ ]] && [ "$main_tip" != "$GITHUB_SHA" ]; then
+              echo "::notice::$GITHUB_SHA is no longer the tip of main ($main_tip); a newer run owns the mirror. Nothing was done."
+              exit 0
+            fi
+          fi
+
+          rc=0
+          python scripts/gen_codex_agents.py --check || rc=$?
+
+          if [ "$rc" -eq 0 ]; then
+            pr="$(open_pr)"
+            if [ -z "$pr" ]; then
+              echo "Codex mirror is in sync and no refresh PR is open."
+              exit 0
+            fi
+            inspect_remote
+            delete=(--delete-branch)
+            if [ "$TIP_SAFE" = no ]; then
+              # Closing is harmless, deleting would destroy somebody's commits.
+              delete=()
+              echo "::warning::$BRANCH has commits by $TIP_AUTHOR; closing the PR but keeping the branch. Delete it by hand when you no longer need them."
+            fi
+            gh pr close "$pr" --repo "$REPO" "${delete[@]}" \
+              --comment "main is already in sync at $SRC, so this refresh is no longer needed. Closing. ($RUN_URL)"
+            exit 0
+          fi
+
+          if [ "$rc" -ne 1 ]; then
+            echo "::error title=Codex mirror cannot be regenerated::gen_codex_agents.py --check exited $rc (generator error or stale builder tiers). Regenerating cannot fix that: run python scripts/render_tiers.py, then python scripts/gen_codex_agents.py, and read the generator output above. No PR was opened."
+            exit 1
+          fi
+
+          # Exit 1: drift. Regenerate, then prove regenerating was enough.
+          gen=0
+          python scripts/gen_codex_agents.py || gen=$?
+          if [ "$gen" -ne 0 ]; then
+            echo "::error title=Codex mirror generation failed::gen_codex_agents.py exited $gen while writing. See the generator output above. No PR was opened."
+            exit 1
+          fi
+          again=0
+          python scripts/gen_codex_agents.py --check || again=$?
+          changed="$(git status --porcelain -- harnesses/codex/agents)"
+          if [ "$again" -ne 0 ] || [ -z "$changed" ]; then
+            echo "::error title=Codex mirror drift cannot be fixed by regenerating::After regenerating, --check exits $again and the paths changed under harnesses/codex/agents are: [$(printf '%s' "${changed:-none}" | tr '\n' ' ')]. The usual cause is a stray .toml that no charter produces (the generator never deletes files): the --check output above names it. Delete it by hand. No PR was opened."
+            exit 1
+          fi
+          git add -- harnesses/codex/agents
+
+          inspect_remote
+          pr="$(open_pr)"
+          if [ "$TIP_SAFE" = no ]; then
+            if [ -n "$pr" ]; then
+              # Comment once per PR, not on every run: a hidden marker in an
+              # earlier bot comment says it was already said. Fail open (post).
+              marker='<!-- codex-mirror: stand-down -->'
+              bodies="$(gh pr view "$pr" --repo "$REPO" --json comments --jq '.comments[] | select(.author.login | IN("github-actions","github-actions[bot]","app/github-actions")) | .body' || true)"
+              if ! grep -qF -- "$marker" <<<"$bodies"; then
+                gh pr comment "$pr" --repo "$REPO" \
+                  --body "Human commits (latest by $TIP_AUTHOR) are on $BRANCH, so the Codex mirror bot is standing down and will not push. Drift was found on main at $SRC ($RUN_URL). Merge this PR, or delete the branch $BRANCH so the bot can recreate it. Closing the PR alone does not free the branch. $marker"
+              fi
+            fi
+            echo "::error title=Codex mirror bot stood down::The tip of $BRANCH is not bot-safe (latest author $TIP_AUTHOR). Nothing was pushed. Merge the PR, or delete the branch $BRANCH so the bot can recreate it."
+            exit 1
+          fi
+
+          pushed=no
+          if [ -n "$TIP" ] && git diff --cached --quiet "$TIP" -- harnesses/codex/agents; then
+            echo "$BRANCH already carries this exact regeneration; not pushing again."
+          else
+            git switch -C "$BRANCH"
+            git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" commit \
+              -m "$SUBJECT" \
+              -m "Regenerated harnesses/codex/agents from agents/*.md with scripts/gen_codex_agents.py. Drift was found on main at $SRC by $RUN_URL."
+            # An empty expectation after the colon means "the branch must not exist".
+            git push --force-with-lease="refs/heads/$BRANCH:$TIP" origin "HEAD:refs/heads/$BRANCH"
+            pushed=yes
+          fi
+
+          created=no
+          if [ -z "$pr" ]; then
+            body="$(mktemp)"
+            cat > "$body" <<EOF
+          The Codex agent files under harnesses/codex/agents no longer match what scripts/gen_codex_agents.py renders from agents/*.md. Drift was found on main at $SRC by $RUN_URL.
+
+          This PR was opened automatically by the codex-mirror job and regenerates them. It is not a merge gate: nothing requires it, and the Codex mirror is a best-effort convenience copy (Claude Code is the reference harness). Merging it turns the docs-tests job green again. The same job refreshes it if the drift changes, and closes it once main is back in sync.
+
+          Do not commit to this branch: if a human commit lands on it the bot stands down and stops updating it. The "Update branch" button is fine. To let the bot take over again after a human commit, merge this PR or delete the branch.
+          EOF
+            gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$SUBJECT" --body-file "$body"
+            created=yes
+          fi
+
+          if [ "$pushed" = yes ] || [ "$created" = yes ]; then
+            gh workflow run tests.yml --repo "$REPO" --ref "$BRANCH"
+          fi
+
+  # THE NOTIFICATION FOR A RED `main`. `docs-tests`, `roadmap` and the other jobs
+  # that fail on main are deliberately not merge gates (see the PRECONDITION on
+  # `roadmap`), which means a red run there blocks nobody and notifies nobody who
+  # is not already watching Actions. Main was red for three days that way. This
+  # job turns "a job on main failed" into one open issue labelled `ci: main red`,
+  # comments on it when the SET of failing jobs changes, and closes it when main
+  # is green again. `scripts/ci_main_health.py` does the `gh` I/O and holds the
+  # rationale; `scripts/ci_main_health_protocol.py` holds the pure logic.
+  #
+  # `concurrency` serialises runs of this job (a queued one is never cancelled
+  # mid-write), so two pushes close together cannot both see "no open issue" and
+  # open two. The script also skips a `push` run whose SHA is no longer main's tip,
+  # so a stale red run cannot re-open or comment after a newer green one closed it.
+  #
+  # It REPORTS; it never stops anything. It is not, and must not become, a
+  # required check -- ADR 0008's "reported, not stopped" still holds.
+  #
+  # `always()` is what lets it run after a failed `needs` job, which is the whole
+  # point; without it a red `docs-tests` would skip the reporter too. It is safe
+  # here because this job has no `unittest discover` step:
+  # docs_site/test_ci_coverage.py rejects `always()` only on a job that is
+  # supposed to cover a test root. Do not add a discover step to this job.
+  #
+  # `!(github.event_name == 'push' && ...)` is the same RELEASE-PR SKIP the header
+  # explains. A consequence: if an issue is open when a release PR merges, that
+  # run does not close it. The next ordinary push to main does.
+  #
+  # `needs` lists every job whose result counts. A job added to this workflow that
+  # should be reported on has to be added here too; nothing finds it automatically.
+  #
+  # PERMISSIONS: `issues: write` to open, comment on, assign and close the issue,
+  # and to create the label; `pull-requests: read` to look up an open Codex
+  # mirror refresh PR to link. `contents: read` is the checkout. This repo is
+  # public and so are its logs: the script prints the action taken and nothing
+  # of any issue body.
+  main-health:
+    needs: [tests, lint, lockfile, docs-tests, roadmap, codex-mirror]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch') &&
+      !(github.event_name == 'push' &&
+      startsWith(github.event.head_commit.message, 'chore(main): release') &&
+      github.event.head_commit.author.name == 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    concurrency:
+      group: main-health
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # No error-swallowing option: if `gh` fails, this job goes red, so the
+      # reporter cannot fail silently. Exit 1 is a `gh` failure, exit 2 is
+      # unusable input.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+        run: PYTHONPATH=scripts python scripts/ci_main_health.py
 
   # This repo reviews its own PRs with the pipeline it ships: the job below is
   # github-action/claude-review-automatic.snippet.yml, pasted in. The skip rules
