@@ -117,7 +117,7 @@ CI gate specialist. Discovers the project's CI checks from config files, runs th
 
 ### `reviewer`
 
-QA engineer. Audits implemented code or features for bugs, regressions, security flaws, and quality issues, then files a dated, severity-ranked report. Works on code whether pre-delivery (in a worktree or PR) or already landed. Read-only against the code under audit — writes only its report file. Distinct from validator (reviews plans for executability before work begins) and `advisor` (advises on architecture/design).
+QA engineer. Audits implemented code or features for bugs, regressions, security flaws, and quality issues, then files a dated, severity-ranked report. Works on code whether pre-delivery (in a worktree or PR) or already landed. Read-only against the code under audit — writes only its report file and records its verdict. Distinct from validator (reviews plans for executability before work begins) and `advisor` (advises on architecture/design).
 
 **Model** `claude-opus-5-5` · **Allowed tools** `Read`, `Write`, `Bash`, `Grep`, `Glob`, `LSP`, `mcp__serena__*` · [`agents/reviewer.md`](https://github.com/noctua84/nescio-ai/blob/main/agents/reviewer.md)
 
