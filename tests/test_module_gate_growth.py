@@ -369,10 +369,12 @@ class TestResolveConfig(unittest.TestCase):
         )
         self.assertEqual(cfg, module_scan.TripwireConfig())
 
-    def test_this_repos_own_claude_md_resolves_to_defaults(self):
+    def test_this_repos_own_claude_md_declares_600_module_tripwire(self):
+        """This repo's CLAUDE.md raises the module tripwire to 600 and keeps
+        the other thresholds at default; the `<N>` placeholder is not read."""
         self.assertEqual(
             module_gate.resolve_config(ROOT / "CLAUDE.md"),
-            module_scan.TripwireConfig(400, 800, 150, 25),
+            module_scan.TripwireConfig(600, 800, 150, 25),
         )
 
 

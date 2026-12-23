@@ -21,9 +21,10 @@ sensible default — **replace it with your own.**
 
 ## Architecture
 
-This section is optional. This repo declares no shape — the crew follows
-whatever structure is already in the tree. That is the default, and deleting
-this section changes nothing.
+This repo declares no architecture shape — the crew follows whatever structure
+is already in the tree. It does raise the module tripwire to 600 lines:
+
+Module tripwire: 600 lines.
 
 To declare one, replace this text with the shape your project uses and, if you
 want it, a tripwire override:

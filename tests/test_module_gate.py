@@ -262,9 +262,9 @@ class TestTripwireOverride(ModuleGateTestCase):
 
     def test_resolve_tripwire_directly_on_this_repos_own_claude_md(self):
         """Belt and suspenders: parse the real, tracked CLAUDE.md in this repo
-        and confirm it resolves to the 400 default rather than raising or
+        and confirm it resolves to the 600 override rather than raising or
         picking up a nonsense value from `<N>`."""
-        self.assertEqual(module_gate.resolve_tripwire(ROOT / "CLAUDE.md"), 400)
+        self.assertEqual(module_gate.resolve_tripwire(ROOT / "CLAUDE.md"), 600)
 
 
 class TestAckSeparatorsAndCase(ModuleGateTestCase):
