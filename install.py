@@ -856,6 +856,42 @@ def wire_planner_spawn_guard_hook(config_dir: Path, *, dry_run: bool) -> None:
     )
 
 
+def wire_pr_qa_gate_hook(config_dir: Path, *, dry_run: bool) -> None:
+    """Wire the PreToolUse pre-PR QA gate (``pr_qa_gate.py``) into settings.json.
+
+    Same shape as ``wire_planner_spawn_guard_hook``: synchronous so it can deny,
+    ``onFailure: "block"`` so a crashed hook fails closed, ``timeout`` in seconds.
+
+    Matcher facts (Claude Code hooks docs, "Matcher patterns" and "Common
+    fields", https://code.claude.com/docs/en/hooks):
+
+    (a) A matcher containing characters other than letters, digits, ``_``, ``-``,
+        space, ``,`` and ``|`` is evaluated as an unanchored JavaScript regex
+        against the tool name, so the ``^...$`` anchors are required. This
+        pattern matches ``Bash``, ``PowerShell`` and any
+        ``mcp__<server>__create_pull_request`` tool, plugin servers included.
+    (b) The documented ``if`` field (permission-rule syntax, e.g. ``Bash(gh *)``)
+        checks each subcommand of a compound command, but takes one rule per
+        handler, would need three handlers for one script, and would miss
+        ``gh.exe`` and full-path invocations that the script's own prefilter
+        catches. It is not used: the script returns before any subprocess for
+        non-PR commands.
+
+    The matcher overlaps the check-file guard on ``Bash`` and ``PowerShell``, so
+    each shell call spawns both guards. That cost is accepted: the gate must be
+    synchronous to be able to deny.
+    """
+    _wire_command_hook(
+        config_dir,
+        event_name="PreToolUse",
+        script_name="pr_qa_gate.py",
+        use_async=False,
+        dry_run=dry_run,
+        matcher="^(Bash|PowerShell|mcp__.*__create_pull_request)$",
+        extra={"onFailure": "block", "timeout": 10},
+    )
+
+
 def check_hooks(settings_path: Path) -> int:
     """Report every hook in ``settings_path`` whose command or args path is gone.
 
@@ -1008,6 +1044,7 @@ def do_relink(stamp: str, dry_run: bool, ledger: dict, parts: frozenset[str], cl
         wire_sessionstart_hook(CLAUDE_DIR, dry_run=dry_run)
         wire_check_file_guard_hook(CLAUDE_DIR, dry_run=dry_run)
         wire_planner_spawn_guard_hook(CLAUDE_DIR, dry_run=dry_run)
+        wire_pr_qa_gate_hook(CLAUDE_DIR, dry_run=dry_run)
 
     if dry_run:
         print(f"\nWould relink {relinked} target(s). Backups kept as *.pre-adopt-*.bak.")
@@ -1070,6 +1107,7 @@ def do_default(dry_run: bool, ledger: dict, parts: frozenset[str], claudemd_choi
             wire_sessionstart_hook(CLAUDE_DIR, dry_run=dry_run)
             wire_check_file_guard_hook(CLAUDE_DIR, dry_run=dry_run)
             wire_planner_spawn_guard_hook(CLAUDE_DIR, dry_run=dry_run)
+            wire_pr_qa_gate_hook(CLAUDE_DIR, dry_run=dry_run)
         elif parts:
             print("  skipping hooks: hooks/ link was not created")
         print("Done. Restart Claude Code / Desktop to pick up changes.")
