@@ -74,6 +74,10 @@ _JOB_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
 
+# A full commit sha, as `gh api .../commits/main --jq .sha` prints it.
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
 # A `#` followed by digits, not preceded by a word character or `/` (so a URL
 # fragment or an anchor does not trip it).
 _BARE_REF_RE = re.compile(r"(?<![\w/])#\d+")
@@ -181,6 +185,20 @@ def assignee_for(event: str, actor: str) -> str | None:
     if event != "push" or not actor or actor.endswith("[bot]"):
         return None
     return actor if _LOGIN_RE.match(actor) else None
+
+
+def is_stale_push(event: str, sha: str, tip: str | None) -> bool:
+    """True when a `push` run is for a commit that is no longer the tip of main.
+
+    A newer push has its own run, and that run reports on the newer state; a
+    stale one must not write, or a slow red run could re-open an issue a newer
+    green run just closed. Anything but a `push`, and any tip that is not a full
+    sha (the lookup failed or returned noise), is "not stale": reporting twice
+    beats not reporting.
+    """
+    if event != "push" or not tip or not _SHA_RE.match(tip):
+        return False
+    return tip != sha.lower()
 
 
 def _checked(text: str) -> str:

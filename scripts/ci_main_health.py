@@ -9,25 +9,29 @@ in `.github/workflows/tests.yml` runs it with `if: always()` after every other
 job on `main`, and it keeps exactly one open issue labelled `ci: main red`.
 
 **It reports; it never blocks.** ADR 0008's "reported, not stopped" still holds.
-The only thing this script writes is that one issue (and, once, the label).
+It writes only that one issue (and, once, the label).
 
 What counts as red, the hidden marker, the create / comment / close / noop
-decision, and the text of the issue and its comments live in
-`ci_main_health_protocol.py`. This file does the `gh` I/O around them and is
-the entry point. `tests/test_ci_main_health.py` reaches the protocol names
-through this module.
+decision, and the issue text live in `ci_main_health_protocol.py`. This file does
+the `gh` I/O and is the entry point; the tests reach the protocol names through it.
 
 **Only `failure` is a failure.** `cancelled` and `skipped` are not. A run in which
 nothing failed but something was cancelled is *inconclusive*: it neither opens an
 issue nor closes one, because a cancelled job proves nothing about whether main
 is healthy.
 
+**Stale runs write nothing.** On a `push`, if `SHA` is no longer the tip of main
+(`gh api repos/<repo>/commits/main`), a newer run reports instead: this one logs a
+notice and exits 0, so a slow red run cannot re-open an issue a newer green run
+closed. If the tip cannot be read it reports anyway. Schedule and dispatch skip
+the check. The job's `concurrency` group serialises runs.
+
 **Assignee.** On a `push` by a human (`ACTOR` does not end in `[bot]`), that human
-is assigned when the issue is created, and added when a later red run with a new
-failing set comes from a different human. Schedule, dispatch and bot pushes
-assign nobody. Assignment is best-effort: if GitHub refuses it, the create is
-retried once without `--assignee` (a failed `--add-assignee` is skipped), with a
-warning on stderr. Only a failed create, comment or close exits 1.
+is assigned when the issue is created, and added on any later red run (failing set
+changed or not) if not yet an assignee. Schedule, dispatch and bot pushes assign
+nobody. Assignment is best-effort: if GitHub refuses it, the create is retried
+once without `--assignee` (a failed `--add-assignee` is skipped), with a warning
+on stderr. Only a failed create, comment or close exits 1.
 
 **Exit codes.**
 
@@ -38,12 +42,9 @@ warning on stderr. Only a failed create, comment or close exits 1.
 **Privacy.** This repo is public and so are its CI logs. Nothing here echoes an
 issue body or comment: `gh` output is captured, parsed, and discarded, and the
 only things printed are the action taken and the issue number. `gh issue list`
-asks for `number,createdAt` and nothing else. Do not widen that "just to debug".
+asks for `number,createdAt` only. Do not widen that "just to debug".
 
-This file ships downstream through `FRAMEWORK_PATHS` in `sync_from_upstream.py`,
-as `check_roadmap_drift.py` does, but `.github/` does not — so a downstream
-instance gets this script and none of the workflow that runs it. That is
-harmless: it only does anything when something calls it with the env below.
+This file ships downstream via `FRAMEWORK_PATHS`; `.github/` does not (harmless).
 
 Env: NEEDS_JSON (`${{ toJSON(needs) }}`), RUN_URL, SHA, EVENT_NAME, GITHUB_REPOSITORY,
 and optionally ACTOR. `gh` itself reads GH_TOKEN.
@@ -77,6 +78,7 @@ from ci_main_health_protocol import (  # noqa: F401
     assignee_for,
     decide,
     format_marker,
+    is_stale_push,
     latest_marker,
     parse_marker,
     parse_needs,
@@ -104,8 +106,8 @@ GH_TIMEOUT = 60
 _EVENT_RE = re.compile(r"^[a-z_]+$")
 
 
-# The runner contract: `run(args) -> CompletedProcess[str]`, where `args` excludes
-# the leading `gh`. Tests inject a fake; production uses `run_gh`.
+# The runner contract: `run(args) -> CompletedProcess[str]`, `args` excluding the
+# leading `gh`. Tests inject a fake; production uses `run_gh`.
 GhRunner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
 
@@ -116,9 +118,8 @@ class GhError(Exception):
 def run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
     """Run `gh <args>`, capturing text. Does not raise on a non-zero exit.
 
-    The single subprocess seam: tests pass a fake `GhRunner` instead. A missing
-    binary raises `OSError` and a hang raises `subprocess.TimeoutExpired`; both
-    are translated by `_gh`, the only caller.
+    The single subprocess seam. A missing binary raises `OSError` and a hang
+    `subprocess.TimeoutExpired`; `_gh`, the only caller, translates both.
     """
     return subprocess.run(
         ["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT
@@ -140,8 +141,6 @@ def _gh(run: GhRunner, args: list[str]) -> str:
         detail = (proc.stderr.strip() or proc.stdout.strip() or "no detail").splitlines()[0]
         raise GhError(f"`gh {verb}` failed (exit {proc.returncode}): {detail}")
     return proc.stdout
-
-
 
 
 # ── gh-backed steps ────────────────────────────────────────────────────────
@@ -168,9 +167,8 @@ def find_open_issue(run: GhRunner, repo: str) -> dict | None:
 def fetch_issue(run: GhRunner, repo: str, number: int) -> tuple[str, list[dict], list[str]]:
     """`(body, comments, assignee_logins)` for one issue.
 
-    The jq projection flattens each comment to `{author, body}` so nothing else
-    about it (reactions, URLs, edit history) is parsed. The result stays in this
-    process; none of it is printed.
+    The jq projection flattens each comment to `{author, body}`; the result stays
+    in this process and none of it is printed.
     """
     out = _gh(
         run,
@@ -209,10 +207,30 @@ def find_mirror_pr(run: GhRunner, repo: str) -> str | None:
         rows = json.loads(out or "[]")
     except json.JSONDecodeError as exc:
         raise GhError(f"`gh pr list` returned malformed JSON: {exc}") from None
-    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-        url = rows[0].get("url")
-        return url if isinstance(url, str) and url.startswith("https://") else None
-    return None
+    first = rows[0] if isinstance(rows, list) and rows else None
+    url = first.get("url") if isinstance(first, dict) else None
+    return url if isinstance(url, str) and url.startswith("https://") else None
+
+
+def main_tip(run: GhRunner, repo: str) -> str:
+    """The sha at the tip of main right now."""
+    return _gh(run, ["api", f"repos/{repo}/commits/main", "--jq", ".sha"]).strip()
+
+
+def _warn(message: str) -> None:
+    print(f"ci-main-health: warning: {message}", file=sys.stderr)
+
+
+def _add_assignee(
+    run: GhRunner, repo: str, number: int, who: str | None, assignees: list[str]
+) -> None:
+    """Best-effort `--add-assignee`; a refusal only warns. The report is what matters."""
+    if not who or who in assignees:
+        return
+    try:
+        _gh(run, ["issue", "edit", str(number), "--repo", repo, "--add-assignee", who])
+    except GhError as exc:
+        _warn(f"could not assign {who}: {exc}")
 
 
 def ensure_label(run: GhRunner, repo: str) -> None:
@@ -263,6 +281,8 @@ def report(
     who = assignee_for(ctx.event, ctx.actor)
 
     if action == NOOP:
+        if failing:  # an open issue already reports this set; still note a new human
+            _add_assignee(run, ctx.repo, number, who, assignees)
         return "noop: " + (
             f"issue {number} already reports this failing set"
             if failing
@@ -275,7 +295,11 @@ def report(
         _gh(run, ["issue", "close", str(number), "--repo", ctx.repo])
         return f"closed issue {number}: main is green again"
 
-    mirror_pr = find_mirror_pr(run, ctx.repo)
+    try:
+        mirror_pr = find_mirror_pr(run, ctx.repo)
+    except GhError as exc:
+        _warn(f"could not look up the Codex mirror PR; reporting without it: {exc}")
+        mirror_pr = None
 
     if action == CREATE:
         ensure_label(run, ctx.repo)
@@ -292,8 +316,7 @@ def report(
                 # not assignable here (an outside contributor, for one), and a
                 # refused assignee must not cost the issue itself. Retry once
                 # without it; a second failure is a real one and propagates.
-                print(f"ci-main-health: warning: could not assign {who}: {exc}",
-                      file=sys.stderr)
+                _warn(f"could not assign {who}: {exc}")
                 url = _gh(run, args).strip()
         else:
             url = _gh(run, args).strip()
@@ -302,12 +325,7 @@ def report(
     # COMMENT
     _gh(run, ["issue", "comment", str(number), "--repo", ctx.repo,
               "--body", render_change_comment(failing, ctx.sha, ctx.event, ctx.run_url, mirror_pr)])
-    if who and who not in assignees:
-        try:
-            _gh(run, ["issue", "edit", str(number), "--repo", ctx.repo, "--add-assignee", who])
-        except GhError as exc:
-            # Best-effort, as on create: the comment above is the report.
-            print(f"ci-main-health: warning: could not assign {who}: {exc}", file=sys.stderr)
+    _add_assignee(run, ctx.repo, number, who, assignees)
     return f"commented on issue {number}: failing set changed"
 
 
@@ -322,6 +340,8 @@ def _context(environ: Mapping[str, str]) -> tuple[str, Run]:
     run_url = environ["RUN_URL"]
     if not run_url.startswith("https://"):
         raise InputError("RUN_URL must be an https URL")
+    if not re.match(r"^[0-9a-f]{7,40}$", environ["SHA"], re.IGNORECASE):
+        raise InputError("SHA must be a hex commit sha")
     event = environ["EVENT_NAME"]
     if not _EVENT_RE.match(event):
         raise InputError(f"unexpected EVENT_NAME: {event!r}")
@@ -343,9 +363,8 @@ def main(
     run: GhRunner = run_gh,
 ) -> int:
     """Entry point. `environ` and `run` are injectable so tests need no real env or `gh`."""
-    del argv  # no flags; everything arrives by env, as the workflow sets it.
-    # stderr may carry gh's own text, which is not guaranteed to be ASCII, and a
-    # UnicodeEncodeError while reporting a failure would hide the failure.
+    del argv  # no flags; everything arrives by env.
+    # gh's own stderr text may not be ASCII; an encode error would hide the failure.
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
@@ -355,6 +374,16 @@ def main(
     try:
         needs_json, ctx = _context(os.environ if environ is None else environ)
         failing, cancelled = parse_needs(needs_json)
+        tip = None  # stale-run guard; best-effort, see the module docstring
+        if ctx.event == "push":
+            try:
+                tip = main_tip(run, ctx.repo)
+            except GhError as exc:
+                _warn(f"could not read the tip of main; reporting anyway: {exc}")
+        if is_stale_push(ctx.event, ctx.sha, tip):
+            print(f"ci-main-health: notice: {ctx.sha[:7]} is no longer the tip of "
+                  f"main ({str(tip)[:7]}); a newer run reports, so this one writes nothing")
+            return EXIT_OK
         print(f"ci-main-health: failing={failing or '-'} cancelled={cancelled or '-'}")
         print(f"ci-main-health: {report(failing, cancelled, ctx, run)}")
     except InputError as exc:
