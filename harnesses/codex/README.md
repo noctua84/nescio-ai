@@ -129,8 +129,11 @@ Each is listed with the reason from `mapping.toml`:
   session transcripts; without them the crew loses learning cadence, not safety.
   The two guardrail hooks are `check_file_guard`, which protects `qa-guard`'s file
   boundary, and `planner_spawn_guard`, which limits `planner` to spawning `explore`
-  and `librarian`. Neither `qa-guard` nor `planner` is emitted, so nothing here
-  loses protection.
+  and `librarian`. Neither `qa-guard` nor `planner` is emitted, so those two
+  rules lose nothing. A third guardrail, `pr_qa_gate`, blocks PR creation until
+  the `reviewer` has recorded a passing verdict. `reviewer` is emitted, but Codex
+  has no hooks, so **Codex is not gated**: asking `reviewer` to audit before you
+  open a PR is a rule in prose only.
 - **Dispatch.** The orchestrator's `Agent()` calls have no Codex equivalent. Codex
   spawns subagents from natural-language requests; it documents no structured
   dispatch call.

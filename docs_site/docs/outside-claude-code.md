@@ -30,11 +30,15 @@ There are two kinds of hook, and they warrant different treatment.
   `hooks/harvest_nudge.py`, which also runs the dream and memory-trigger
   reminders) parse Claude Code's hook stdin and transcript JSONL. Without them
   the learning loop runs less often. Nothing becomes less safe.
-- **Two PreToolUse hooks are real guardrails.** `hooks/check_file_guard.py`
+- **Three PreToolUse hooks are real guardrails.** `hooks/check_file_guard.py`
   denies the CI-gate agent `qa-guard` edits to the files that define the checks.
   `hooks/planner_spawn_guard.py` denies `planner` spawning any subagent except
   `explore` and `librarian`. Neither guarded agent, `qa-guard` or `planner`, is
-  emitted for Codex, so nothing emitted for Codex loses protection.
+  emitted for Codex, so those two rules lose nothing. The third,
+  `hooks/pr_qa_gate.py`, is different: it blocks PR creation until the
+  `reviewer` has recorded a passing verdict, and the `reviewer` **is** emitted
+  for Codex. Codex has no hooks, so there the gate does not exist and
+  reviewing before a PR is a rule in prose only.
 
 Porting hooks is out of scope.
 

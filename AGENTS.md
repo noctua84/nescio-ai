@@ -7,9 +7,9 @@ by Claude Code and `CLAUDE.md` does not import it.
 ## What this repo is
 
 NescioAI is a portable, version-controlled agent crew **for Claude Code**:
-`agents/*.md` charters, `skills/*/SKILL.md`, `hooks/` (the learning loop and two
+`agents/*.md` charters, `skills/*/SKILL.md`, `hooks/` (the learning loop and three
 PreToolUse guards: `check_file_guard.py` for `qa-guard`, `planner_spawn_guard.py`
-for `planner`), and `memory/`. **Claude Code is the reference harness** and the only one with
+for `planner`, and `pr_qa_gate.py`, a global gate on PR creation), and `memory/`. **Claude Code is the reference harness** and the only one with
 first-class support. If you are an agent running under a different harness
 (Codex CLI, OpenCode, etc.), you can still work on this *repository's own
 source* — read, edit Python and Markdown, run the test suite — but you are not
