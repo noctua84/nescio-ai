@@ -21,7 +21,12 @@ so future reviews watch for them.
   by one of the two callers below.
 - `claude-code-review.yml` — a thin `workflow_dispatch` **manual wrapper**.
   Polls the target's CI run for the PR's head SHA (default workflow name
-  `CI`, up to ~20 min) and, once it's green, calls the core. Use it for
+  `CI`, up to ~20 min) and, once it's green, calls the core. It judges CI by
+  its **non-review jobs** only: a job named `Claude Code Review` (or
+  `Claude Code Review / *`) is ignored, because the automatic review job
+  lives inside the CI run, and a review that died would otherwise fail CI and
+  block the wrapper's own recovery path. The excluded name must match the
+  `name:` of the automatic job in your CI workflow. Use it for
   manual re-runs: branches an automatic path skips by design, resuming a
   review after removing a "skip review" label (label removal doesn't
   retrigger CI), or recovering from a review that died mid-run.
@@ -73,10 +78,17 @@ it. The wrapper and snippet in this directory already omit it. Keep
 If you trim the caller's `permissions:` further, remember that permissions
 must nest: every job in the core has to ask for a subset of what the caller
 grants, otherwise GitHub refuses to start the run and no `merge-gate` runs at
-all. Make the merge-gate check a **required status check** on the protected
-branch (it is named after the caller's job, for example
+all. You can make the merge-gate check a **required status check** on the
+protected branch (it is named after the caller's job, for example
 `claude-review / merge-gate` for the pasted snippet), so a run that does
-not start blocks merging instead of passing silently.
+not start blocks merging instead of passing silently. Know what that buys
+you: `merge-gate` is a liveness check, not a verdict gate. It submits
+`APPROVE` or `REQUEST_CHANGES` but exits 0 either way, so the check only
+fails when the review itself failed to run. Make it required only if the
+caller job runs unconditionally: when the caller job is skipped (a draft,
+a skip label, a bot PR), the required check is skipped too, and the PR
+cannot merge. To make the verdict itself block, use branch protection
+that honours reviews (required reviews).
 
 Pass `--ci-workflow-name` if the target's CI workflow isn't named `CI`; the
 installer rewrites the manual wrapper's polling `select(.name == "CI")`
@@ -95,6 +107,17 @@ Never edit `claude-review-core.yml` directly. Change the wiring in
 `python scripts/build_review_core.py --check` exits 1 when the committed core
 is stale; use it in CI or a pre-commit hook (`tests/test_build_review_core.py`
 enforces the same).
+
+If your repo calls the core from `.github/workflows/` and you want a drift
+check against it, pass `--mirror <path>`:
+
+    python scripts/build_review_core.py --mirror .github/workflows/claude-review-core.yml
+    python scripts/build_review_core.py --check --mirror .github/workflows/claude-review-core.yml
+
+The first form also writes a byte-identical copy of the core to that path;
+with `--check` it fails when either copy is stale. `--mirror` is opt-in so
+the generator never writes `.github/` on its own. It exits 2 if the parent
+directory is missing or the path is a directory.
 
 The scripts are inlined rather than shipped as files for two reasons. Claude
 has a `Write` tool during the review, and the `review` job checks out the PR
@@ -127,6 +150,11 @@ claude-review:
 
 Without this step the pipeline only runs on manual `workflow_dispatch` via
 `claude-code-review.yml`.
+
+The snippet skips pull requests from forks (`head.repo.full_name ==
+github.repository`), because a fork's PR gets no secrets. Review a fork PR
+through the manual wrapper only after you have read the diff: the wrapper runs
+Claude with your secret over content you don't control.
 
 ## Auth: OAuth vs API key
 
@@ -223,8 +251,11 @@ The workflow is split into three jobs. Claude only ever runs in the first.
    (`github-actions[bot]`, and `claude[bot]` for earlier versions), so a
    comment from anyone else, or a marker quoted elsewhere in the review,
    cannot change the outcome. A run that is truncated, fails, or is
-   rejected at publish time therefore blocks the PR until it is re-run or
-   the `skip-claude-review` label is applied.
+   rejected at publish time therefore fails the `merge-gate` check, and
+   with that check required, blocks the PR until it is re-run or the
+   `skip-claude-review` label is applied. A `REQUEST_CHANGES` review blocks
+   merging only if your branch protection requires approving reviews, or a
+   human acts on it; the job still exits 0.
 
 Comments are now authored by `github-actions[bot]`. One-time transition:
 summaries and reviews posted earlier by `claude[bot]` are still recognised
