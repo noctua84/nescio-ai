@@ -619,6 +619,34 @@ that was touched, ask `test-writer` to revert it, document the issue in
 
 **Goal**: Ensure everything works together and meets the original requirements.
 
+### Step 0: Documentation Update (if applicable)
+
+If the plan included documentation updates, dispatch `doc-writer` with the
+`doc-researcher` findings gathered during EXECUTE:
+
+```
+Agent(
+  subagent_type: "doc-writer",
+  prompt: "
+    ## Discovery Brief
+    [the ≤30-line digest, inline and unabridged]
+    Full brief: .sisyphus/discovery/<plan-name>.md
+
+    ## What changed
+    [Description of the implementation just completed]
+
+    ## Research findings
+    [Paste the full <doc-research> block from `doc-researcher`]
+
+    ## Branch
+    [Current branch — `doc-writer` commits with [docs] prefix]
+  "
+)
+```
+
+If `doc-writer` returns `BLOCKED`: the block names a code fix needed before the
+doc can be written — that is a `builder` task; add it to the findings list.
+
 ### Step 1: CI Gate — dispatch `qa-guard`
 
 ```
@@ -649,8 +677,8 @@ review finding.
 
 ### CI Gate Audit (after a `qa-guard` wave)
 
-`qa-guard` does not commit — it leaves fixes in the working tree and PHASE 6
-commits them wholesale. A `git log --grep` gate would therefore pass vacuously.
+`qa-guard` does not commit — it leaves fixes in the working tree for you to
+commit after this audit. A `git log --grep` gate would therefore pass vacuously.
 Audit the diff instead.
 
 ```bash
@@ -689,7 +717,18 @@ This catches edits made via Bash, which no permission rule can see: `qa-guard`
 must hold `Bash` to run the checks at all, and a shell redirect or `sed -i`
 rewrites a check file without ever going through `Edit`.
 
+**Commit the fixes.** Once the audit passes, commit `qa-guard`'s fixes as
+`[chore] apply CI-gate fixes`, staging only the paths `git status --porcelain`
+listed (never `git add -A`). Then confirm the tree is clean except for exempt
+paths (`.sisyphus/`, `memory/`, docs prose). `reviewer` audits the committed
+HEAD, so the tree it reviews is the tree that ships.
+
 ### Step 2: QA Audit
+
+**Mandatory before any PR.** The `pr_qa_gate` hook denies `gh pr create` unless
+the tree being shipped has a recorded `reviewer` verdict, so run this on the
+committed tree — never on uncommitted work.
+
 ```
 Agent(
   subagent_type: "reviewer",
@@ -699,6 +738,10 @@ Agent(
   [the ≤30-line digest, inline and unabridged — 'Constraints and hazards' are
   the invariants this change must not have broken; audit against them explicitly]
   Full brief: .sisyphus/discovery/<plan-name>.md
+
+  Audit the clean HEAD of <branch> in this checkout. Write the
+  Commit/Tree/Verdict header and run the recorder (with `--base <base>`).
+  [On a fix round: Re-review of: <prior report>]
 
   Focus on: bugs and regressions, plan alignment, security, test coverage, and
   integration correctness.
@@ -753,34 +796,6 @@ Spin any of these out as their own task?
 
 Omit the section only when every report said "None".
 
-### Documentation Update (if applicable)
-
-If the plan included documentation updates, dispatch `doc-writer` with the
-`doc-researcher` findings gathered during EXECUTE:
-
-```
-Agent(
-  subagent_type: "doc-writer",
-  prompt: "
-    ## Discovery Brief
-    [the ≤30-line digest, inline and unabridged]
-    Full brief: .sisyphus/discovery/<plan-name>.md
-
-    ## What changed
-    [Description of the implementation just completed]
-
-    ## Research findings
-    [Paste the full <doc-research> block from `doc-researcher`]
-
-    ## Branch
-    [Current branch — `doc-writer` commits with [docs] prefix]
-  "
-)
-```
-
-If `doc-writer` returns `BLOCKED`: the block names a code fix needed before the
-doc can be written — that is a `builder` task; add it to the findings list.
-
 ### Present Options
 
 ```
@@ -797,7 +812,18 @@ Which option?
 ### Execute Delivery
 - Stage relevant files (never `git add -A` — be specific)
 - Create commit with conventional commit message
-- Create PR if requested (with summary from the plan)
+- Before a PR, the tree must hold only exempt paths since the verdict (`.sisyphus/`,
+  `memory/`, docs prose). Committing the `reviewer` report is a report-only delta
+  and is allowed. Any other change since the verdict needs a scoped `reviewer`
+  re-review (`Re-review of: <prior report>`) first.
+- Create PR if requested: write the body (summary from the plan) to a temp file
+  outside the repo and open it with `gh pr create --body-file <tmpfile>` — this
+  keeps parsing robust and any override line readable. The body states the
+  `reviewer` verdict and links the report.
+- Add a `QA-Override: <reason>` line only on the user's explicit instruction,
+  quoting their words. Never add one on your own judgement.
+- Draft PRs are gated like any other. Pushes after the PR exists are **not**
+  gated, so after pushing fixes re-run `reviewer` (Step 2) before reporting done.
 
 ---
 
@@ -932,7 +958,7 @@ ends up confidently wrong.
 ### Graceful Degradation
 - If an agent returns poor results → retry with a more specific prompt
 - If a phase reveals the plan needs changes → loop back to planning
-- If the user wants to skip a phase → allow it, note the risk
+- If the user wants to skip a phase → allow it, note the risk — except VERIFY Step 2 before a PR, which is skippable only through a `QA-Override: <reason>` line that quotes the user's own words.
 - If something is blocked → present alternatives, don't stall
 
 ### Context Preservation
