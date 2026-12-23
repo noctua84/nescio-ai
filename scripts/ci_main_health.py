@@ -36,7 +36,9 @@ is healthy.
 **Assignee.** On a `push` by a human (`ACTOR` does not end in `[bot]`), that human
 is assigned when the issue is created, and added when a later red run with a new
 failing set comes from a different human. Schedule, dispatch and bot pushes
-assign nobody.
+assign nobody. Assignment is best-effort: if GitHub refuses it, the create is
+retried once without `--assignee` (a failed `--add-assignee` is skipped), with a
+warning on stderr. Only a failed create, comment or close exits 1.
 
 **Exit codes.**
 
@@ -462,15 +464,29 @@ def report(
             "--body", render_create_body(failing, ctx.sha, ctx.event, ctx.run_url, mirror_pr),
         ]
         if who:
-            args += ["--assignee", who]
-        url = _gh(run, args).strip()
+            try:
+                url = _gh(run, args + ["--assignee", who]).strip()
+            except GhError as exc:
+                # Assignment is a courtesy. GitHub refuses it when the actor is
+                # not assignable here (an outside contributor, for one), and a
+                # refused assignee must not cost the issue itself. Retry once
+                # without it; a second failure is a real one and propagates.
+                print(f"ci-main-health: warning: could not assign {who}: {exc}",
+                      file=sys.stderr)
+                url = _gh(run, args).strip()
+        else:
+            url = _gh(run, args).strip()
         return f"created issue: {url}"
 
     # COMMENT
     _gh(run, ["issue", "comment", str(number), "--repo", ctx.repo,
               "--body", render_change_comment(failing, ctx.sha, ctx.event, ctx.run_url, mirror_pr)])
     if who and who not in assignees:
-        _gh(run, ["issue", "edit", str(number), "--repo", ctx.repo, "--add-assignee", who])
+        try:
+            _gh(run, ["issue", "edit", str(number), "--repo", ctx.repo, "--add-assignee", who])
+        except GhError as exc:
+            # Best-effort, as on create: the comment above is the report.
+            print(f"ci-main-health: warning: could not assign {who}: {exc}", file=sys.stderr)
     return f"commented on issue {number}: failing set changed"
 
 
