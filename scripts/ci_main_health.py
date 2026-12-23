@@ -340,7 +340,7 @@ def _context(environ: Mapping[str, str]) -> tuple[str, Run]:
     run_url = environ["RUN_URL"]
     if not run_url.startswith("https://"):
         raise InputError("RUN_URL must be an https URL")
-    if not re.match(r"^[0-9a-f]{7,40}$", environ["SHA"], re.IGNORECASE):
+    if not re.fullmatch(r"[0-9a-f]{40}", environ["SHA"], re.IGNORECASE):
         raise InputError("SHA must be a hex commit sha")
     event = environ["EVENT_NAME"]
     if not _EVENT_RE.match(event):
