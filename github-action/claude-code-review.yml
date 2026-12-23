@@ -33,9 +33,20 @@ concurrency:
 jobs:
   # Confirm CI is green on the PR's current head before spending review
   # minutes. Poll every 30s up to ~20 min (tune to your CI's typical runtime
-  # plus queue delays). A non-success conclusion exits non-zero so the review
+  # plus queue delays). A failed non-review job exits non-zero so the review
   # is skipped on red PRs. The polled workflow name MUST match the `name:`
   # field of your CI workflow (default here: "CI").
+  #
+  # CI is judged by its NON-REVIEW jobs, not by the run's overall conclusion.
+  # The automatic review job lives inside that same CI workflow, so a review
+  # that died fails the whole run — and recovering from exactly that is what
+  # this wrapper is for. Jobs are dropped when their name is exactly
+  # `Claude Code Review` (the automatic job, skipped) or starts with
+  # `Claude Code Review / ` (that job's reusable-workflow children, e.g.
+  # `Claude Code Review / review`). The excluded name MUST match the `name:`
+  # of the automatic job in your CI workflow (default here: "Claude Code
+  # Review"). Every remaining job must be completed with a conclusion of
+  # success or skipped; if none remain yet, keep waiting.
   wait-for-ci:
     runs-on: ubuntu-latest
     permissions:
@@ -64,21 +75,35 @@ jobs:
               continue
             fi
 
-            status=$(echo "$status_json" | jq -r '.status')
-            conclusion=$(echo "$status_json" | jq -r '.conclusion // empty')
+            run_id=$(echo "$status_json" | jq -r '.id')
 
-            if [ "$status" = "completed" ]; then
-              if [ "$conclusion" = "success" ]; then
-                echo "CI concluded success on $HEAD_SHA — proceeding."
-                exit 0
-              else
-                echo "CI concluded $conclusion on $HEAD_SHA — skipping review."
-                exit 1
-              fi
+            # Jobs of that run, minus the automatic review job and its children.
+            jobs_json=$(gh api --paginate \
+              "repos/${{ github.repository }}/actions/runs/$run_id/jobs?filter=latest&per_page=100" \
+              --jq '.jobs[]' | jq -s '[.[]
+                | select(.name != "Claude Code Review"
+                         and (.name | startswith("Claude Code Review / ") | not))]')
+
+            total=$(echo "$jobs_json" | jq 'length')
+            pending=$(echo "$jobs_json" | jq '[.[] | select(.status != "completed")] | length')
+
+            if [ "$total" -eq 0 ] || [ "$pending" -gt 0 ]; then
+              echo "CI run $run_id: $total non-review job(s), $pending not completed — waiting 30s..."
+              sleep 30
+              continue
             fi
 
-            echo "CI status=$status on $HEAD_SHA — waiting 30s..."
-            sleep 30
+            failed=$(echo "$jobs_json" | jq -r '.[]
+              | select(.conclusion != "success" and .conclusion != "skipped")
+              | "  \(.name): \(.conclusion)"')
+            if [ -n "$failed" ]; then
+              echo "CI non-review job(s) failed on $HEAD_SHA — skipping review:"
+              echo "$failed"
+              exit 1
+            fi
+
+            echo "All $total non-review CI job(s) succeeded or were skipped on $HEAD_SHA — proceeding."
+            exit 0
           done
 
           echo "Timed out waiting for CI on $HEAD_SHA" >&2

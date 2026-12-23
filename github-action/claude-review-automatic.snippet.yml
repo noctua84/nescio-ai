@@ -11,7 +11,9 @@
 #
 # Also skipped: PRs from forks. GitHub gives them no secrets and a read-only
 # token, so the review could not authenticate or publish anything. Review a
-# fork PR through the manual wrapper (claude-code-review.yml) instead.
+# fork PR through the manual wrapper (claude-code-review.yml) instead — but
+# note the wrapper runs Claude with this repo's secret over the fork's
+# untrusted content, so dispatch it on a fork PR only after reading the diff.
 #
 # For API-key installs, replace the `secrets:` line below with:
 #   ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

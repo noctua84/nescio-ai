@@ -31,13 +31,14 @@ Usage (from the repo root):
 
 --mirror is strictly opt-in and has no default. A reusable workflow must live in
 .github/workflows/ to be called, so a repo that runs its own shipped review core
-keeps a mirror of it there (the brain does:
-`--mirror .github/workflows/claude-review-core.yml`). But `.github/` is not
+keeps a mirror of it there (this framework repository itself calls the
+generator with `--mirror .github/workflows/claude-review-core.yml`). But `.github/` is not
 framework-owned: a derived instance may have an installed core there that
 `scripts/install_github_action.py` legitimately rewrote (api-key auth, a CI
 name), so the generator must never touch that path unless asked. PATH is
 resolved against the current directory; its parent directory must already exist
-(the generator fails with exit 2, before writing anything, if it does not).
+and PATH must not be an existing directory (the generator fails with exit 2,
+before writing anything, if either does not hold).
 
 Exit status: 0 on success / up to date, 1 from --check when stale, 2 on a
 build error (missing script, unreferenced script, `${{` in a script, a marker
@@ -191,6 +192,10 @@ def main(argv: list[str] | None = None, ga: Path = GA) -> int:
         return 2
     target = ga / OUTPUT_NAME
     mirror: Path | None = args.mirror
+    if mirror is not None and mirror.is_dir():
+        print(f"build_review_core: error: --mirror {mirror} is a directory, "
+              "not a file path", file=sys.stderr)
+        return 2
     if args.check:
         rerun = "python scripts/build_review_core.py"
         stale = _stale_report(OUTPUT_NAME, target, expected, rerun)
