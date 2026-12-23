@@ -71,15 +71,19 @@ class _FakeGh:
     """A scripted `gh`: answers each verb from literals and records every call.
 
     `issues` is what `gh issue list` returns; `views` maps an issue number to the
-    projected `gh issue view` result; `mirror_prs` is what `gh pr list` returns.
+    projected `gh issue view` result; `mirror_prs` is what `gh pr list` returns;
+    `tip` is what `gh api repos/<repo>/commits/main --jq .sha` prints (default:
+    the run's own `SHA`, so a push run is current unless a test says otherwise).
     `fail(args)` returning True makes that call exit 1; `raise_exc` makes every
     call raise instead (a missing binary, a timeout).
     """
 
-    def __init__(self, *, issues=(), views=None, mirror_prs=(), fail=None, raise_exc=None):
+    def __init__(self, *, issues=(), views=None, mirror_prs=(), tip=SHA, fail=None,
+                 raise_exc=None):
         self.issues = list(issues)
         self.views = dict(views or {})
         self.mirror_prs = list(mirror_prs)
+        self.tip = tip
         self.fail = fail or (lambda args: False)
         self.raise_exc = raise_exc
         self.calls: list[list[str]] = []
@@ -96,6 +100,10 @@ class _FakeGh:
         if self.fail(args):
             return self._done(args, code=1, stderr="HTTP 422: simulated failure")
         verb = tuple(args[:2])
+        if verb == ("api", f"repos/{REPO}/commits/main"):
+            if args[2:] != ["--jq", ".sha"]:
+                raise AssertionError(f"unexpected gh api call: {args}")
+            return self._done(args, self.tip + "\n")
         if verb == ("issue", "list"):
             return self._done(args, json.dumps(self.issues))
         if verb == ("issue", "view"):
@@ -116,6 +124,9 @@ class _FakeGh:
 
     def calls_of(self, a: str, b: str) -> list[list[str]]:
         return [c for c in self.calls if c[:2] == [a, b]]
+
+    def api_calls(self) -> list[list[str]]:
+        return [c for c in self.calls if c[:1] == ["api"]]
 
     def writes(self) -> list[list[str]]:
         """Every call that changes GitHub state (label create excluded)."""
@@ -370,15 +381,29 @@ class MainActionTests(unittest.TestCase):
         self.assertIsNone(_BARE_REF.search(body))
         self.assertEqual(gh.calls_of("issue", "create") + gh.calls_of("issue", "close"), [])
 
-    def test_same_set_writes_nothing(self):
-        gh = _FakeGh(
+    def _same_set(self, assignees=()):
+        return _FakeGh(
             issues=[{"number": 12, "createdAt": "2026-12-01T00:00:00Z"}],
             views={12: _issue_view(
                 body=cmh.format_marker(["lint"]),
                 comments=[(BOT, cmh.format_marker(["lint", "roadmap"]))],
+                assignees=assignees,
             )},
         )
-        code, _, err = _main(_env(_needs(roadmap="failure", lint="failure")), gh)
+
+    def test_same_set_from_new_human_only_adds_assignee(self):
+        """Same failing set: no comment, but the pushing human is still assigned."""
+        gh = self._same_set()
+        code, _, err = _main(_env(_needs(roadmap="failure", lint="failure"), actor="alice"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            gh.writes(),
+            [["issue", "edit", "12", "--repo", REPO, "--add-assignee", "alice"]],
+        )
+
+    def test_same_set_from_existing_assignee_writes_nothing(self):
+        gh = self._same_set(assignees=["alice"])
+        code, _, err = _main(_env(_needs(roadmap="failure", lint="failure"), actor="alice"), gh)
         self.assertEqual(code, 0, err)
         self.assertEqual(gh.writes(), [])
 
@@ -548,6 +573,46 @@ class MainAssigneeTests(unittest.TestCase):
         self.assertIn("outsider", err)
         self.assertNotIn("Traceback", err)
 
+    def _noop_case(self, *, actor, event="push", assignees=(), fail=None):
+        """An open issue already reporting exactly the current failing set."""
+        gh = _FakeGh(
+            issues=[{"number": 12, "createdAt": "2026-12-01T00:00:00Z"}],
+            views={12: _issue_view(body=cmh.format_marker(["tests"]), assignees=assignees)},
+            fail=fail,
+        )
+        result = _main(_env(_needs(tests="failure"), event=event, actor=actor), gh)
+        return gh, result
+
+    def test_same_set_from_new_human_adds_assignee_and_nothing_else(self):
+        gh, (code, _, err) = self._noop_case(actor="bob", assignees=["alice"])
+        self.assertEqual(code, 0, err)
+        writes = gh.writes()
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][:3], ["issue", "edit", "12"])
+        self.assertEqual(_flag(writes[0], "--add-assignee"), "bob")
+        self.assertEqual(gh.calls_of("pr", "list") + gh.calls_of("label", "create"), [])
+
+    def test_same_set_from_bot_adds_nobody(self):
+        gh, (code, _, err) = self._noop_case(actor="github-actions[bot]")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(gh.writes(), [])
+
+    def test_same_set_on_schedule_or_dispatch_adds_nobody(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                gh, (code, _, err) = self._noop_case(actor="bob", event=event)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(gh.writes(), [])
+
+    def test_same_set_refused_add_assignee_only_warns(self):
+        gh, (code, out, err) = self._noop_case(
+            actor="outsider", fail=lambda a: a[:2] == ["issue", "edit"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(gh.calls_of("issue", "edit")), 1)
+        self.assertEqual([w[:2] for w in gh.writes()], [["issue", "edit"]])
+        self.assertIn("outsider", err)
+        self.assertNotIn("Traceback", out + err)
+
 
 class MainMirrorPrTests(unittest.TestCase):
     def test_open_mirror_pr_is_linked_in_new_issue(self):
@@ -577,6 +642,136 @@ class MainMirrorPrTests(unittest.TestCase):
         code, _, err = _main(_env(_needs(codex_mirror="failure")), gh)
         self.assertEqual(code, 0, err)
         self.assertNotIn("/pull/", _flag(gh.calls_of("issue", "create")[0], "--body"))
+
+    def test_failed_pr_lookup_still_creates_issue_without_link(self):
+        gh = _FakeGh(mirror_prs=[{"url": MIRROR_PR_URL}],
+                     fail=lambda a: a[:2] == ["pr", "list"])
+        code, out, err = _main(_env(_needs(codex_mirror="failure")), gh)
+        self.assertEqual(code, 0, err)
+        creates = gh.calls_of("issue", "create")
+        self.assertEqual(len(creates), 1)
+        body = _flag(creates[0], "--body")
+        self.assertNotIn("/pull/", body)
+        self.assertEqual(cmh.parse_marker(body), frozenset({"codex_mirror"}))
+        self.assertIn("warning", err)
+        self.assertNotIn("Traceback", out + err)
+
+    def test_failed_pr_lookup_still_comments_without_link(self):
+        gh = _FakeGh(
+            issues=[{"number": 12, "createdAt": "2026-12-01T00:00:00Z"}],
+            views={12: _issue_view(body=cmh.format_marker(["lint"]))},
+            mirror_prs=[{"url": MIRROR_PR_URL}],
+            fail=lambda a: a[:2] == ["pr", "list"],
+        )
+        code, out, err = _main(_env(_needs(codex_mirror="failure")), gh)
+        self.assertEqual(code, 0, err)
+        comments = gh.calls_of("issue", "comment")
+        self.assertEqual(len(comments), 1)
+        self.assertNotIn("/pull/", _flag(comments[0], "--body"))
+        self.assertNotIn("Traceback", out + err)
+
+
+# ── main: stale-run guard ──────────────────────────────────────────────────
+
+
+OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+class IsStalePushTests(unittest.TestCase):
+    def test_push_for_an_older_commit_is_stale(self):
+        self.assertTrue(cmh.is_stale_push("push", SHA, OTHER_SHA))
+
+    def test_push_for_the_tip_is_not_stale(self):
+        self.assertFalse(cmh.is_stale_push("push", SHA, SHA))
+
+    def test_sha_case_does_not_matter(self):
+        self.assertFalse(cmh.is_stale_push("push", SHA.upper(), SHA))
+
+    def test_non_push_is_never_stale(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertFalse(cmh.is_stale_push(event, SHA, OTHER_SHA))
+
+    def test_missing_or_invalid_tip_is_not_stale(self):
+        """A failed or noisy lookup fails open: reporting twice beats not reporting."""
+        for tip in (None, "", "not-a-sha", OTHER_SHA[:7], OTHER_SHA + "00"):
+            with self.subTest(tip=tip):
+                self.assertFalse(cmh.is_stale_push("push", SHA, tip))
+
+
+class MainStaleRunTests(unittest.TestCase):
+    def _open_issue(self, **kw):
+        return _FakeGh(
+            issues=[{"number": 12, "createdAt": "2026-12-01T00:00:00Z"}],
+            views={12: _issue_view(body=cmh.format_marker(["lint"]))},
+            **kw,
+        )
+
+    def test_push_reads_the_tip_of_main(self):
+        gh = _FakeGh()
+        code, _, err = _main(_env(_needs(lint="failure"), event="push"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(gh.api_calls(), [["api", f"repos/{REPO}/commits/main", "--jq", ".sha"]])
+        self.assertEqual(gh.calls[0][0], "api", "the tip is read before anything else")
+
+    def test_stale_red_push_writes_nothing(self):
+        gh = _FakeGh(tip=OTHER_SHA)
+        code, out, err = _main(_env(_needs(lint="failure"), event="push"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(gh.writes(), [])
+        self.assertEqual(gh.verbs(), [("api", f"repos/{REPO}/commits/main")])
+        self.assertNotIn("Traceback", out + err)
+
+    def test_stale_green_push_does_not_close(self):
+        """A slow green run must not close an issue a newer red run reported."""
+        gh = self._open_issue(tip=OTHER_SHA)
+        code, _, err = _main(_env(_needs(lint="success"), event="push"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(gh.writes(), [])
+        self.assertEqual(gh.verbs(), [("api", f"repos/{REPO}/commits/main")])
+
+    def test_current_push_reports_normally(self):
+        gh = self._open_issue(tip=SHA)
+        code, _, err = _main(_env(_needs(lint="success"), event="push"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([tuple(w[:3]) for w in gh.writes()],
+                         [("issue", "comment", "12"), ("issue", "close", "12")])
+
+    def test_upper_case_sha_for_the_tip_reports_normally(self):
+        gh = _FakeGh(tip=SHA)
+        code, _, err = _main(_env(_needs(lint="failure"), SHA=SHA.upper()), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(gh.calls_of("issue", "create")), 1)
+
+    def test_failed_tip_lookup_reports_anyway(self):
+        gh = _FakeGh(tip=OTHER_SHA, fail=lambda a: a[:1] == ["api"])
+        code, out, err = _main(_env(_needs(lint="failure"), event="push"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(gh.api_calls()), 1)
+        self.assertEqual(len(gh.calls_of("issue", "create")), 1)
+        self.assertIn("warning", err)
+        self.assertNotIn("Traceback", out + err)
+
+    def test_noisy_tip_reports_anyway(self):
+        gh = _FakeGh(tip="<html>rate limited</html>")
+        code, _, err = _main(_env(_needs(lint="failure"), event="push"), gh)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(gh.calls_of("issue", "create")), 1)
+
+    def test_schedule_and_dispatch_skip_the_lookup(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                gh = _FakeGh(tip=OTHER_SHA)
+                code, _, err = _main(_env(_needs(lint="failure"), event=event), gh)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(gh.api_calls(), [])
+                self.assertEqual(len(gh.calls_of("issue", "create")), 1)
+
+    def test_bad_input_is_rejected_before_the_lookup(self):
+        gh = _FakeGh()
+        code, _, _ = _main(_env("{oops", event="push"), gh)
+        self.assertEqual(code, cmh.EXIT_BAD_INPUT)
+        self.assertEqual(gh.calls, [])
 
 
 # ── main: exit codes ───────────────────────────────────────────────────────
@@ -638,6 +833,13 @@ class MainExitCodeTests(unittest.TestCase):
         env = _env(_needs(lint="failure"), SHA="#1234567deadbeef")
         gh = self._assert_clean_exit(env, _FakeGh(), cmh.EXIT_BAD_INPUT)
         self.assertEqual(gh.writes(), [])
+
+    def test_non_hex_sha_exits_2_without_gh(self):
+        for bad in ("not-a-sha", "zzzzzzz", "abc12", SHA + "0", f"{SHA[:7]} --repo x"):
+            with self.subTest(sha=bad):
+                env = _env(_needs(lint="failure"), SHA=bad)
+                gh = self._assert_clean_exit(env, _FakeGh(), cmh.EXIT_BAD_INPUT)
+                self.assertEqual(gh.calls, [])
 
 
 if __name__ == "__main__":
