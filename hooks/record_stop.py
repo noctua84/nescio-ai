@@ -23,6 +23,9 @@ outside a hook that must stay a single write. So this hook captures the
 *pointer* (`transcript_path`) and nothing more; deriving the clean-vs-flagged
 verdict from that artifact belongs to the harvest/readiness step (#42), where
 the cost is affordable and the signal is a real artifact rather than a guess.
+
+What may enter the trail lives in `stop_event_fields`; the harvest watermark
+protocol lives in `trail_watermark`. Both are re-exported here.
 """
 
 from __future__ import annotations
@@ -35,8 +38,21 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from stop_event_fields import (  # noqa: F401  (re-exported: consumers use record_stop.<name>)
+    PREVIEW_MAX,
+    SECRET_PATTERNS,
+    _context_window_size,
+    _model_id,
+    message_preview,
+    redact,
+)
+from trail_watermark import (  # noqa: F401  (re-exported: consumers use record_stop.<name>)
+    _is_unharvested,
+    read_watermark,
+    watermark_path,
+    write_watermark,
+)
 
-PREVIEW_MAX = 500
 RETENTION_DAYS = 14
 GIT_TIMEOUT = 5  # seconds; a hung git degrades to the fallback, never blocks.
 
@@ -46,23 +62,6 @@ GIT_TIMEOUT = 5  # seconds; a hung git degrades to the fallback, never blocks.
 PRUNE_SIZE_THRESHOLD = 1_000_000
 
 ABSOLUTE_MAX_RECORDS = 10_000  # backstop: never keep more than this many records, even un-harvested (bounds a never-harvested trail). Overridable in tests.
-
-# Secret shapes that must never be written to the trail. A hit on ANY of these
-# blanks the whole preview rather than trying to surgically mask — cheaper and
-# safer than partial redaction.
-SECRET_PATTERNS = (
-    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),               # OpenAI-style hyphen keys
-    re.compile(r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}"),  # Stripe/underscore keys
-    re.compile(r"gh[oprsu]_[A-Za-z0-9]{20,}"),          # GitHub gho_/ghp_/ghr_/ghs_/ghu_
-    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),        # GitHub fine-grained PATs
-    re.compile(r"AKIA[0-9A-Z]{16}"),                    # AWS access key IDs
-    re.compile(r"AIza[0-9A-Za-z_-]{20,}"),              # Google API keys
-    re.compile(r"npm_[A-Za-z0-9]{20,}"),                # npm tokens
-    re.compile(r"xox[baprscd]-[A-Za-z0-9-]{10,}"),      # Slack tokens
-    re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),  # JWTs
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),  # PEM private key blocks
-    re.compile(r"https?://[^/\s:@]+:[^/\s:@]+@"),       # URL-embedded credentials
-)
 
 
 def config_dir() -> Path:
@@ -184,58 +183,12 @@ def repo_key(git_root_path: str) -> str:
     return f"{slug[:80]}-{digest}"
 
 
-def redact(text: str) -> str:
-    """Blank the whole preview if any secret pattern matches, else return as-is."""
-    for pat in SECRET_PATTERNS:
-        if pat.search(text):
-            return "[redacted]"
-    return text
-
-
-def message_preview(message: str) -> str:
-    """Collapse to one line, redact secrets, then truncate to PREVIEW_MAX chars.
-
-    Redaction runs on the full collapsed text *before* truncation so that a
-    secret straddling the PREVIEW_MAX boundary — whose identifying prefix would
-    otherwise be severed by an earlier truncation — is still caught.
-    """
-    collapsed = " ".join(str(message).split())
-    return redact(collapsed)[:PREVIEW_MAX]
-
-
-def _model_id(event: dict) -> str | None:
-    """The model id the turn ran on, or None when absent or malformed.
-
-    Claude Code may pass `model` as a plain string or as an object carrying an
-    `id`; both shapes are accepted. Anything else degrades to None.
-    """
-    model = event.get("model")
-    if isinstance(model, str):
-        return model
-    if isinstance(model, dict):
-        model_id = model.get("id")
-        if isinstance(model_id, str):
-            return model_id
-    return None
-
-
-def _context_window_size(event: dict) -> int | None:
-    """The context window size in tokens, or None when absent or malformed.
-
-    Only a true int counts: `bool` is a subclass of `int` in Python, and a string
-    or float is not a size, so all of those degrade to None.
-    """
-    context_window = event.get("context_window")
-    if not isinstance(context_window, dict):
-        return None
-    size = context_window.get("context_window_size")
-    if isinstance(size, int) and not isinstance(size, bool):
-        return size
-    return None
-
-
 def build_record(event: dict, *, now: datetime | None = None) -> dict:
-    """Turn a Stop event into the JSONL record. Absent fields degrade to empty.
+    """Turn a Stop event into the JSONL record.
+
+    Absent string fields (`session_id`, `git_branch`, `message_preview`) degrade
+    to "". `prompt_id`, `model`, `context_window_size` and `transcript_path`
+    degrade to None.
 
     `git_root` stays the worktree the turn happened in — useful context — while
     `repo_root` carries the durable repository identity. `transcript_path` is
@@ -275,54 +228,6 @@ def _within_retention(ts: str, cutoff: datetime) -> bool:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed >= cutoff
-
-
-def watermark_path(trail_path: Path) -> Path:
-    """The harvest-watermark file paired with a trail (``<repo_key>.watermark``)."""
-    return trail_path.with_suffix(".watermark")
-
-
-def read_watermark(path: Path) -> datetime | None:
-    """Last-harvest timestamp for a trail, or None if never harvested / unreadable."""
-    try:
-        text = path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    try:
-        parsed = datetime.fromisoformat(text)
-    except (ValueError, TypeError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
-
-
-def write_watermark(path: Path, ts: datetime) -> None:
-    """Atomically stamp the harvest watermark (temp write + ``os.replace``)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Per-process temp name so two racing writers never collide on a fixed name;
-    # os.replace keeps the swap atomic.
-    tmp = path.parent / (path.name + f".{os.getpid()}.tmp")
-    tmp.write_text(ts.isoformat(), encoding="utf-8", newline="")
-    os.replace(tmp, path)
-
-
-def _is_unharvested(ts: str, watermark: datetime | None) -> bool:
-    """True if a record is not yet harvested and must be protected from pruning.
-
-    Un-harvested = ``ts`` strictly newer than the watermark. With no watermark
-    (None) nothing has been harvested, so every parseable record is protected.
-    An unparseable ``ts`` is never protected (returns False) so corrupt lines age out.
-    """
-    try:
-        parsed = datetime.fromisoformat(ts)
-    except (ValueError, TypeError):
-        return False
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    if watermark is None:
-        return True
-    return parsed > watermark
 
 
 def prune_lines(
