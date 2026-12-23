@@ -9,6 +9,10 @@
 # Because drafts are skipped, list `ready_for_review` in your CI workflow's
 # `on.pull_request.types` so a review starts when a draft is marked ready.
 #
+# Also skipped: PRs from forks. GitHub gives them no secrets and a read-only
+# token, so the review could not authenticate or publish anything. Review a
+# fork PR through the manual wrapper (claude-code-review.yml) instead.
+#
 # For API-key installs, replace the `secrets:` line below with:
 #   ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 claude-review:
@@ -17,6 +21,7 @@ claude-review:
   if: >-
     github.event_name == 'pull_request' &&
     github.event.pull_request.draft == false &&
+    github.event.pull_request.head.repo.full_name == github.repository &&
     github.event.pull_request.user.login != 'dependabot[bot]' &&
     github.event.pull_request.user.login != 'github-actions[bot]' &&
     !startsWith(github.event.pull_request.head.ref, 'release-please--') &&

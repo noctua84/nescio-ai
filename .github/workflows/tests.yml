@@ -13,6 +13,10 @@ name: tests
 on:
   push:
   pull_request:
+    # The default types plus `ready_for_review`, which the `claude-review` job
+    # below needs: it skips drafts, so a PR marked ready must re-trigger this
+    # workflow for the review to start.
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "17 6 * * 1" # weekly Monday; offset minute avoids the top-of-hour queue
   workflow_dispatch:
@@ -23,6 +27,15 @@ on:
 permissions:
   contents: read
 
+# A new run for the same PR supersedes the older one -- including an in-flight
+# `claude-review`, which has no concurrency of its own: the reusable core
+# expects the caller to cancel superseded runs. push, schedule and
+# workflow_dispatch runs each get a unique group (the run id) and never cancel
+# anything, so main's history keeps one full run per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -32,9 +45,12 @@ jobs:
         with:
           python-version: "3.13"
       # github-action/claude-review-core.yml is generated; fail fast if it is
-      # stale. Fix: run `python scripts/build_review_core.py` and commit.
+      # stale. `--mirror` also checks .github/workflows/claude-review-core.yml,
+      # this repo's own caller copy of it. Fix: run
+      # `python scripts/build_review_core.py --mirror .github/workflows/claude-review-core.yml`
+      # and commit.
       - name: Review core is up to date with its generator
-        run: python scripts/build_review_core.py --check
+        run: python scripts/build_review_core.py --check --mirror .github/workflows/claude-review-core.yml
       - run: pip install pyyaml==6.0.3
       - run: PYTHONPATH=scripts python -m unittest discover -s tests -v
 
@@ -461,3 +477,36 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: PYTHONPATH=scripts python scripts/check_roadmap_drift.py
+
+  # This repo reviews its own PRs with the pipeline it ships: the job below is
+  # github-action/claude-review-automatic.snippet.yml, pasted in. The skip rules
+  # (drafts, bots, release-please, forks, `skip-claude-review`) are in its `if:`.
+  #
+  # `needs` lists only the jobs that run on pull_request. `docs-tests` and
+  # `roadmap` never do, and a `needs:` job whose dependency was skipped is
+  # itself skipped, so naming them would skip every review.
+  claude-review:
+    name: Claude Code Review
+    needs: [tests, lint, lockfile]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'github-actions[bot]' &&
+      !startsWith(github.event.pull_request.head.ref, 'release-please--') &&
+      !contains(github.event.pull_request.labels.*.name, 'skip-claude-review')
+    # Used only by the core's `publish` and `merge-gate` jobs; Claude's own job
+    # runs read-only. Every core job must ask for a subset of this.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    uses: ./.github/workflows/claude-review-core.yml
+    with:
+      pr_number: ${{ github.event.pull_request.number }}
+      # Diffs of the generated review core are large; the default of 30 turns
+      # runs out on them.
+      max_turns: 50
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
