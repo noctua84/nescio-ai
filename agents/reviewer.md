@@ -208,7 +208,8 @@ python "$HOME/.claude/scripts/record_qa_verdict.py" --report <path> [--base <b>]
 ```
 
 - Exit 0: recorded. Quote its output in your reply.
-- Exit 1: a fixable mismatch (the report's Commit, Tree or Verdict disagrees with the checkout, or the file is missing). Fix what it names in your report and re-run. Never change findings to obtain a verdict.
+- Exit 1 naming the report (the report's Commit, Tree or Verdict disagrees with the checkout, or the report is unreadable): fix the header in your report and re-run. Never change findings to obtain a verdict.
+- Exit 1 `dirty`: the working tree has uncommitted changes to files in the change, so the audited tree is not what would ship. Do not commit, stash or edit anything; stop and report the recorder's line to the caller, who must commit and request a re-review.
 - Exit 2: an error. Report it to the caller verbatim; do not retry blindly.
 
 ## Re-review Mode
