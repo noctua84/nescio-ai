@@ -34,6 +34,12 @@ the cheap fixes (skip rules, concurrency, pinning). The full template is the
 product other repos consume, so that is where the security and correctness work
 went.
 
+**Addendum, 2026-12-23: superseded.** This repo now runs its own pipeline. The
+`claude-review` job in `.github/workflows/tests.yml` calls a mirror of the
+shipped core (`.github/workflows/claude-review-core.yml`) instead of the stock
+`code-review` plugin, so the framework dogfoods what it ships. See
+[pipeline.md](pipeline.md#this-repo-dogfooding).
+
 ---
 
 ## 1. Cheap wins on the scaffold (PR 259)
@@ -265,6 +271,18 @@ the pagination fix landed in `merge-gate.sh`.
   `GITHUB_TOKEN` workflow in a repo, so "trusted" means "any Actions workflow".
 - **Snippet still skips `claude/*`.** `github-action/claude-review-automatic.snippet.yml`
   carries the same over-broad skip that was removed from this repo's workflow.
+- **Self-review caveat.** On a PR, `uses: ./...` runs the core from the PR head,
+  so a PR that edits the core is reviewed by its edited version. That is an
+  integrity gap, not a secrets risk, and it is accepted for this single-owner
+  repo. Pinning the core at a ref is a possible follow-up.
+- **`merge-gate` is liveness-only.** It submits `APPROVE` or `REQUEST_CHANGES`
+  but exits 0 either way, so a required check only blocks a merge when the
+  review failed to run. It also only makes sense on an unconditional caller job,
+  since a skipped caller is a skipped check. Main's only required check here is
+  `tests`; the verdict is advisory.
+- **Fork PRs.** The automatic snippet skips them, because forks get no secrets.
+  They can be reviewed through the manual wrapper, which runs Claude with the
+  secret over untrusted content, so read the diff first.
 - **Downstream re-sync.** The fork still gives Claude `Bash(gh api:*)` and has none
   of the fixes above. It also pins an old action version to avoid a Bun crash
   (Bun issue 25730, https://github.com/oven-sh/bun/issues/25730), which was fixed
