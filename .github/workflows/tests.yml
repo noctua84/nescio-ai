@@ -363,6 +363,11 @@ jobs:
       # step that fails hard: a missing parser must not read as a passing check.
       - run: pip install --retries 5 --timeout 30 pyyaml==6.0.3
       - run: python -m unittest discover -s docs_site -p "test_workflow_module_gate.py" -v
+      # docs_site/test_workflow_claude_review.py pins this repo's copies of the
+      # shipped review pipeline (the core mirror, the manual wrapper, the
+      # `claude-review` job above) to github-action/. Same reason to live here
+      # as the step above, and the same PyYAML install.
+      - run: python -m unittest discover -s docs_site -p "test_workflow_claude_review.py" -v
       # Same hard pin as .github/workflows/docs.yml, and for the same reason:
       # the custom schemes are coupled to Material's CSS variable names. Keep
       # the two in step.

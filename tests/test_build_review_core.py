@@ -141,6 +141,132 @@ class CheckModeTest(_TmpGa):
         self.assertEqual(_run_main(["--check"], self.ga)[0], 1)
 
 
+class MirrorTest(_TmpGa):
+    """`--mirror PATH`: opt-in second copy of the generated core.
+
+    Every path here is under the temp dir. The real `.github/` is never read
+    or written: `tests/` ships to derived instances, which have no `.github/`
+    of ours and may hold an installed core the generator must never touch.
+    The mirror is deliberately NOT named `claude-review-core.yml`, so a
+    message naming the core can be told apart from one naming the mirror.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.ga.parent
+        self.wf = self.root / "wf"
+        self.mirror = self.wf / "mirror.yml"
+        self.core = self.ga / brc.OUTPUT_NAME
+        self.copy_real()
+
+    def _files(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes()
+                for p in self.root.rglob("*") if p.is_file()}
+
+    def test_write_with_mirror_writes_identical_lf_text_to_core_and_mirror(self):
+        self.core.unlink()
+        self.wf.mkdir()
+        code, _, err = _run_main(["--mirror", str(self.mirror)], self.ga)
+        self.assertEqual(code, 0, err)
+        expected = brc.build(self.ga).encode("utf-8")
+        self.assertEqual(self.core.read_bytes(), expected)
+        self.assertEqual(self.mirror.read_bytes(), expected)
+        self.assertNotIn(b"\r", self.mirror.read_bytes())
+
+    def test_write_with_mirror_overwrites_a_stale_mirror(self):
+        self.wf.mkdir()
+        self.mirror.write_text("stale\n", encoding="utf-8", newline="\n")
+        self.assertEqual(_run_main(["--mirror", str(self.mirror)], self.ga)[0], 0)
+        self.assertEqual(self.mirror.read_bytes(), self.core.read_bytes())
+
+    def test_write_without_mirror_writes_only_the_core(self):
+        self.wf.mkdir()
+        self.core.unlink()
+        before = self._files()
+        real_mirror = ROOT / ".github" / "workflows" / brc.OUTPUT_NAME
+        real_before = real_mirror.read_bytes() if real_mirror.is_file() else None
+        code, _, err = _run_main([], self.ga)
+        self.assertEqual(code, 0, err)
+        after = self._files()
+        core_rel = self.core.relative_to(self.root).as_posix()
+        self.assertEqual(set(after) - set(before), {core_rel},
+                         "without --mirror only the ga core may be created")
+        self.assertEqual({k: v for k, v in after.items() if k != core_rel}, before,
+                         "without --mirror no other file may change")
+        self.assertEqual(list(self.wf.iterdir()), [], "no default mirror")
+        if real_before is not None:  # absent downstream - nothing to compare
+            self.assertEqual(real_mirror.read_bytes(), real_before)
+
+    def test_check_with_mirror_passes_when_both_are_current(self):
+        self.wf.mkdir()
+        shutil.copy(self.core, self.mirror)
+        code, _, err = _run_main(["--check", "--mirror", str(self.mirror)], self.ga)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("stale", err)
+
+    def test_check_with_mirror_fails_on_a_stale_mirror_naming_it(self):
+        self.wf.mkdir()
+        stale = self.core.read_text(encoding="utf-8") + "# hand edit\n"
+        self.mirror.write_text(stale, encoding="utf-8", newline="\n")
+        core_before = self.core.read_bytes()
+        code, _, err = _run_main(["--check", "--mirror", str(self.mirror)], self.ga)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"{self.mirror} is stale", err)
+        self.assertNotIn(f"{brc.OUTPUT_NAME} is stale", err, "the core is current")
+        # --check writes nothing, to either copy.
+        self.assertEqual(self.mirror.read_text(encoding="utf-8"), stale)
+        self.assertEqual(self.core.read_bytes(), core_before)
+
+    def test_check_with_mirror_fails_on_a_missing_mirror_naming_it(self):
+        self.wf.mkdir()
+        code, _, err = _run_main(["--check", "--mirror", str(self.mirror)], self.ga)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"{self.mirror} is stale", err)
+        self.assertFalse(self.mirror.exists(), "--check must not create the mirror")
+
+    def test_check_with_mirror_fails_on_a_stale_core_naming_the_core(self):
+        self.wf.mkdir()
+        shutil.copy(self.core, self.mirror)
+        self.core.write_text(self.core.read_text(encoding="utf-8") + "# drift\n",
+                             encoding="utf-8", newline="\n")
+        code, _, err = _run_main(["--check", "--mirror", str(self.mirror)], self.ga)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"{brc.OUTPUT_NAME} is stale", err)
+        self.assertNotIn(f"{self.mirror} is stale", err, "the mirror is current")
+
+    def test_check_without_mirror_ignores_any_mirror_file(self):
+        self.wf.mkdir()
+        self.mirror.write_text("not the core at all\n", encoding="utf-8", newline="\n")
+        code, _, err = _run_main(["--check"], self.ga)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(str(self.mirror), err)
+
+    def test_missing_mirror_parent_fails_before_writing_anything(self):
+        self.core.write_text("old core\n", encoding="utf-8", newline="\n")
+        before = self._files()
+        code, out, err = _run_main(["--mirror", str(self.mirror)], self.ga)
+        self.assertEqual(code, 2, err)
+        self.assertIn("does not exist", err)
+        self.assertIn(str(self.wf), err)
+        self.assertEqual(self._files(), before, "nothing may be written, core included")
+        self.assertFalse(self.wf.exists(), "the parent must not be created")
+        self.assertNotIn("wrote", out)
+
+    def test_cli_mirror_path_is_resolved_against_the_cwd(self):
+        # Through the real CLI against the real github-action/ (which ships);
+        # the mirror is a relative path under a temp cwd, never .github/.
+        self.wf.mkdir()
+        shutil.copy(CORE, self.mirror)
+        cmd = [sys.executable, str(ROOT / "scripts" / "build_review_core.py"),
+               "--check", "--mirror", "wf/mirror.yml"]
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=self.root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.mirror.write_text("stale\n", encoding="utf-8", newline="\n")
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=self.root)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("mirror.yml is stale", proc.stderr)
+
+
 class InlineTest(_TmpGa):
     def test_indents_non_empty_lines_and_drops_the_shebang(self):
         self.tiny(scripts={"a.sh": "#!/usr/bin/env bash\n# c\nif x; then\n  y\n\nfi\n"})
