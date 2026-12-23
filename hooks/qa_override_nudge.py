@@ -16,8 +16,10 @@ rotated, so it resets to 0 and the whole new log counts as unseen. Malformed
 lines are skipped but still consumed.
 
 `harvest_nudge.main()` calls `override_nudge()` and prints its result in
-addition to the other reminders. Every failure degrades to '' rather than
-raising. Stdlib only, plus the sibling `qa_verdict_store`.
+addition to the other reminders. The function never raises. A corrupt or
+unreadable watermark is read as offset 0, so the logged overrides are repeated
+once; every other failure degrades to ''. Stdlib only, plus the sibling
+`qa_verdict_store`.
 """
 from __future__ import annotations
 
@@ -38,7 +40,11 @@ MAX_REASON = 200
 
 
 def _read_offset(seen: Path) -> int:
-    """The surfaced byte offset, or 0 when absent or unparseable."""
+    """The surfaced byte offset, or 0 when absent or unparseable.
+
+    An unparseable value means "repeat from the start": the logged overrides
+    are shown again once and the watermark is then rewritten.
+    """
     try:
         return max(int(seen.read_text(encoding="utf-8").strip()), 0)
     except (OSError, ValueError):
