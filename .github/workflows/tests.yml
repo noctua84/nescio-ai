@@ -8,12 +8,13 @@ name: tests
 # against a fresh runner image is a feature, not noise. Deliberately NOT done:
 # narrowing `push:` to `branches: [main]`, which would silently change when
 # `tests` and `lockfile` run. The main-only condition lives on each job that
-# wants it, as a job-level `if:` -- `docs-tests` and `roadmap` carry the same
-# expression. `main-health` carries one of a different kind (main-only, and
-# `always()` so it still runs when the jobs it reports on are red); see it below.
+# wants it, as a job-level `if:` -- `docs-tests`, `roadmap` and `codex-mirror`
+# carry the same expression. `main-health` carries one of a different kind
+# (main-only, and `always()` so it still runs when the jobs it reports on are
+# red); see it below.
 #
-# RELEASE-PR SKIP. `docs-tests`, `roadmap` and `main-health` do not run on the
-# merge commit of a release-please PR. A release PR only combines work that was
+# RELEASE-PR SKIP. `docs-tests`, `roadmap`, `codex-mirror` and `main-health` do
+# not run on the merge commit of a release-please PR. A release PR only combines work that was
 # each already merged to main and checked there, so a second run on the release
 # commit tells nobody anything new. The condition requires BOTH the commit author
 # (`github-actions[bot]`) and a subject starting `chore(main): release`, so a
@@ -533,10 +534,16 @@ jobs:
   #
   # IT NEVER OVERWRITES A HUMAN. The branch is rebuilt from main's head every
   # run and force-pushed, which is only safe while the bot is its sole author. If
-  # the tip of `bot/codex-mirror-refresh` was authored by anything other than
-  # `github-actions[bot]`, somebody has pushed to it: the job comments on the PR,
-  # fails, and does not push. The push also uses `--force-with-lease` pinned to
+  # the tip of `bot/codex-mirror-refresh` is not bot-safe (see `tip_is_bot_safe`
+  # below), somebody has pushed to it: the job comments on the PR ONCE, fails,
+  # and does not push. The push also uses `--force-with-lease` pinned to
   # the tip it inspected, so a push landing in between is refused, not clobbered.
+  #
+  # STALE RUNS. On a `push`, if `GITHUB_SHA` is no longer main's tip, a newer run
+  # exists, so this one exits 0 before touching anything: otherwise a slow run for
+  # an old commit could close the PR as "in sync" or force-push an old
+  # regeneration over a newer one. Best-effort: if the tip lookup fails the job
+  # carries on. The `concurrency` group below serialises the runs.
   # When the regenerated files already equal the branch's, nothing is pushed at
   # all, so a long-lived drift does not churn the branch on every push to main.
   #
@@ -599,17 +606,53 @@ jobs:
             gh pr list --repo "$REPO" --head "$BRANCH" --state open \
               --json number --jq '.[0].number // empty'
           }
-          # Sets TIP (remote tip sha, empty if the branch does not exist) and
-          # TIP_AUTHOR. ls-remote first, so the answer is the remote's, not a
-          # checkout-time snapshot.
+          # Is commit $1 safe for the bot to overwrite? Yes if the bot authored it,
+          # or if it is GitHub's own "Update branch" merge of main into the branch
+          # sitting on top of a safe commit. That merge is what the PR page's button
+          # makes: committer "GitHub" <noreply@github.com>, exactly two parents, the
+          # second one already on origin/main (so it adds nothing a human wrote), the
+          # first the branch's previous tip. Walk first parents so repeated clicks
+          # stack. Anything else -- a human-authored commit, a merge made locally
+          # (committer is the human), a merge of a non-main commit -- is NOT safe.
+          # This guards against accidents, not forgery: a pusher can forge a
+          # committer, but anyone who can push can overwrite the branch anyway.
+          tip_is_bot_safe() {
+            local c="$1" n=0 parents
+            while [ "$n" -lt 20 ]; do
+              [ "$(git log -1 --format=%an "$c")" = "$BOT_NAME" ] && return 0
+              [ "$(git log -1 --format=%cn "$c")" = "GitHub" ] || return 1
+              [ "$(git log -1 --format=%ce "$c")" = "noreply@github.com" ] || return 1
+              read -r -a parents < <(git log -1 --format=%P "$c")
+              [ "${#parents[@]}" -eq 2 ] || return 1
+              git merge-base --is-ancestor "${parents[1]}" origin/main || return 1
+              c="${parents[0]}"
+              n=$((n + 1))
+            done
+            return 1
+          }
+          # Sets TIP (remote tip sha, empty if the branch does not exist),
+          # TIP_AUTHOR and TIP_SAFE (yes/no, per tip_is_bot_safe). ls-remote first,
+          # so the answer is the remote's, not a checkout-time snapshot.
           inspect_remote() {
             TIP="$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)"
             TIP_AUTHOR=""
+            TIP_SAFE=yes
             if [ -n "$TIP" ]; then
               git fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
               TIP_AUTHOR="$(git log -1 --format=%an "$TIP")"
+              tip_is_bot_safe "$TIP" || TIP_SAFE=no
             fi
           }
+
+          # Stale-run guard (push only; see STALE RUNS above). Fail open: an
+          # unreadable tip means carry on.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            main_tip="$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null || true)"
+            if [[ "$main_tip" =~ ^[0-9a-f]{40}$ ]] && [ "$main_tip" != "$GITHUB_SHA" ]; then
+              echo "::notice::$GITHUB_SHA is no longer the tip of main ($main_tip); a newer run owns the mirror. Nothing was done."
+              exit 0
+            fi
+          fi
 
           rc=0
           python scripts/gen_codex_agents.py --check || rc=$?
@@ -622,10 +665,10 @@ jobs:
             fi
             inspect_remote
             delete=(--delete-branch)
-            if [ -n "$TIP" ] && [ "$TIP_AUTHOR" != "$BOT_NAME" ]; then
+            if [ "$TIP_SAFE" = no ]; then
               # Closing is harmless, deleting would destroy somebody's commits.
               delete=()
-              echo "::warning::$BRANCH has commits by $TIP_AUTHOR; closing the PR but keeping the branch."
+              echo "::warning::$BRANCH has commits by $TIP_AUTHOR; closing the PR but keeping the branch. Delete it by hand when you no longer need them."
             fi
             gh pr close "$pr" --repo "$REPO" "${delete[@]}" \
               --comment "main is already in sync at $SRC, so this refresh is no longer needed. Closing. ($RUN_URL)"
@@ -655,12 +698,18 @@ jobs:
 
           inspect_remote
           pr="$(open_pr)"
-          if [ -n "$TIP" ] && [ "$TIP_AUTHOR" != "$BOT_NAME" ]; then
+          if [ "$TIP_SAFE" = no ]; then
             if [ -n "$pr" ]; then
-              gh pr comment "$pr" --repo "$REPO" \
-                --body "Human commits (latest by $TIP_AUTHOR) are on $BRANCH, so the Codex mirror bot is standing down and will not push. Drift was found on main at $SRC ($RUN_URL). Merge or close this PR, or delete the branch, to let the bot take over again."
+              # Comment once per PR, not on every run: a hidden marker in an
+              # earlier bot comment says it was already said. Fail open (post).
+              marker='<!-- codex-mirror: stand-down -->'
+              bodies="$(gh pr view "$pr" --repo "$REPO" --json comments --jq '.comments[] | select(.author.login | IN("github-actions","github-actions[bot]","app/github-actions")) | .body' || true)"
+              if ! grep -qF -- "$marker" <<<"$bodies"; then
+                gh pr comment "$pr" --repo "$REPO" \
+                  --body "Human commits (latest by $TIP_AUTHOR) are on $BRANCH, so the Codex mirror bot is standing down and will not push. Drift was found on main at $SRC ($RUN_URL). Merge this PR, or delete the branch $BRANCH so the bot can recreate it. Closing the PR alone does not free the branch. $marker"
+              fi
             fi
-            echo "::error title=Codex mirror bot stood down::The tip of $BRANCH was authored by $TIP_AUTHOR, not $BOT_NAME. Nothing was pushed. Merge or close the PR, or delete the branch, to let the bot take over again."
+            echo "::error title=Codex mirror bot stood down::The tip of $BRANCH is not bot-safe (latest author $TIP_AUTHOR). Nothing was pushed. Merge the PR, or delete the branch $BRANCH so the bot can recreate it."
             exit 1
           fi
 
@@ -685,7 +734,7 @@ jobs:
 
           This PR was opened automatically by the codex-mirror job and regenerates them. It is not a merge gate: nothing requires it, and the Codex mirror is a best-effort convenience copy (Claude Code is the reference harness). Merging it turns the docs-tests job green again. The same job refreshes it if the drift changes, and closes it once main is back in sync.
 
-          Do not commit to this branch: if a human commit lands on it the bot stands down and stops updating it.
+          Do not commit to this branch: if a human commit lands on it the bot stands down and stops updating it. The "Update branch" button is fine. To let the bot take over again after a human commit, merge this PR or delete the branch.
           EOF
             gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$SUBJECT" --body-file "$body"
             created=yes
@@ -701,7 +750,13 @@ jobs:
   # is not already watching Actions. Main was red for three days that way. This
   # job turns "a job on main failed" into one open issue labelled `ci: main red`,
   # comments on it when the SET of failing jobs changes, and closes it when main
-  # is green again. `scripts/ci_main_health.py` holds the logic and its rationale.
+  # is green again. `scripts/ci_main_health.py` does the `gh` I/O and holds the
+  # rationale; `scripts/ci_main_health_protocol.py` holds the pure logic.
+  #
+  # `concurrency` serialises runs of this job (a queued one is never cancelled
+  # mid-write), so two pushes close together cannot both see "no open issue" and
+  # open two. The script also skips a `push` run whose SHA is no longer main's tip,
+  # so a stale red run cannot re-open or comment after a newer green one closed it.
   #
   # It REPORTS; it never stops anything. It is not, and must not become, a
   # required check -- ADR 0008's "reported, not stopped" still holds.
@@ -740,6 +795,9 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
+    concurrency:
+      group: main-health
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
