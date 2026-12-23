@@ -90,6 +90,8 @@ you) — before you append, and report the outcome as described there.
 `python "$NESCIO_HOME/scripts/module_scan.py" --json --tripwire <N>` gives you
 the numbers when an override applies; `wc -l` will do for a single file.
 
+If the Discovery Brief's **Stack** section (or a `Stack skills:` line in your dispatch) names stack skills, read each one from `~/.agents/skills/<name>/SKILL.md` before editing — the Skill tool is not available to you. Apply only the rules that match the project's pinned versions, and never let a stack skill override the patterns already in the code: existing code first, lockfile second, skill third.
+
 ### 2. Map what your change touches — before the first edit
 First record `git rev-parse HEAD` — the commit your task started from, your
 `<base-sha>` for step 5. Then search the whole repo — tests, jobs, scripts and serializers included — for:
@@ -213,6 +215,11 @@ $ <command you ran>
 For each existing file you added to: its length, and the tripwire verdict from
 the `modular-design` skill in one line. "N/A" if your task created only new files.
 </module-check>
+
+<stack-skills-read>
+Names of the stack skills you read in step 1, one per line — or "none" if the
+brief named none. A skill you could not read goes in `<deviations>`.
+</stack-skills-read>
 
 <deviations>
 Where you departed from the task as written, and why. "None" if none.
