@@ -571,7 +571,9 @@ Applied after `validator` returned OKAY and `socrates` returned material objecti
        then "the PRs went out without a reviewer verdict — consider running the
        reviewer on them now".
      - Advance the watermark atomically.
-     - Never raise: any error returns "".
+     - A corrupt watermark is read as offset 0: the logged overrides are repeated
+       once and the watermark is rewritten (user decision, 2026-12-24).
+     - Never raise: any other error returns "".
   2. In `hooks/harvest_nudge.py:main`, call it next to `trigger_nudge` and
      `dream_nudge` and print a non-empty result (D13). No `install.py` change.
   3. Optional: the nudge also lists records with `unverified_blockers > 0` created
@@ -694,7 +696,9 @@ Applied after `validator` returned OKAY and `socrates` returned material objecti
   - no log → "";
   - new entries → the block, capped at 5 lines;
   - the watermark advances, so the second call returns "";
-  - a corrupt log or watermark → "" with no raise;
+  - a corrupt log → "" with no raise;
+  - a corrupt watermark is read as offset 0, so the logged overrides are repeated
+    once and the watermark is rewritten (user decision, 2026-12-24);
   - `harvest_nudge.main` includes the block.
 
 - [ ] A9. [docs] Document the gate, the nudge and the limits

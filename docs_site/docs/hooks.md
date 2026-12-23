@@ -172,7 +172,9 @@ for the head tree. The gate allows the PR when any of these holds:
 
 - **A recorded pass.** The head tree (`HEAD^{tree}`) has a `PASS` or
   `PASS_WITH_FINDINGS` record whose report still matches. A report-only commit
-  on top of a recorded commit counts as the same tree.
+  on top of a recorded commit has a different tree, but the earlier verdict
+  carries over to it: the delta since the verdicted tree touches only exempt
+  paths.
 - **A docs-only delta.** The PR delta (merge-base to head, renames counted as a
   delete plus an add) touches only files under `.sisyphus/`, `memory/` or
   `docs/`, with the extensions `.md`, `.mdx`, `.rst`, `.txt`, `.png`, `.jpg` or
