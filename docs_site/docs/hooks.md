@@ -269,6 +269,7 @@ Known gaps in the command parser:
 - [`hooks/planner_spawn_guard.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/planner_spawn_guard.py)
 - [`hooks/pr_qa_gate.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/pr_qa_gate.py)
 - [`hooks/pr_command_parse.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/pr_command_parse.py)
+- [`hooks/shell_text.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/shell_text.py)
 - [`hooks/qa_verdict_store.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/qa_verdict_store.py)
 - [`hooks/qa_override_nudge.py`](https://github.com/noctua84/nescio-ai/blob/main/hooks/qa_override_nudge.py)
 - [`scripts/record_qa_verdict.py`](https://github.com/noctua84/nescio-ai/blob/main/scripts/record_qa_verdict.py)
