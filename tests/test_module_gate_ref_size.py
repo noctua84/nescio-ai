@@ -2,7 +2,7 @@
 not the working tree.
 
 Kept out of `tests/test_module_gate.py` on purpose. That file sits at 389
-lines against the 400-line tripwire and `tests/**` is not excluded from
+lines against the module tripwire (400 lines then) and `tests/**` is not excluded from
 `module_gate.py`'s own CI run -- growing it here would very likely cross the
 tripwire and force a `Module-check:` acknowledgement onto a PR about
 something else entirely.
@@ -27,6 +27,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import module_gate  # noqa: E402
 import module_scan  # noqa: E402
+
+# Relative to the built-in default, so changing it needs no sweep here.
+OVER = module_scan.DEFAULT_TRIPWIRE + 50
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -101,7 +104,7 @@ class TestWorkingTreeDisagreesWithHead(ModuleGateRefSizeTestCase):
         """
         # feature: add big.py over the tripwire, on its own branch.
         _git(self.repo, "checkout", "-b", "feature")
-        _write_text(self.repo, "big.py", 450)
+        _write_text(self.repo, "big.py", OVER)
         head_sha = _commit(self.repo, "feat: grow big.py")
 
         # Leave the working tree on `main`, where big.py does not exist at
@@ -117,7 +120,7 @@ class TestWorkingTreeDisagreesWithHead(ModuleGateRefSizeTestCase):
 
         self.assertEqual(rc, 1, f"expected FAIL, got rc={rc}, output:\n{out}")
         self.assertIn("big.py", out)
-        self.assertIn("450 lines", out)
+        self.assertIn(f"{OVER} lines", out)
 
     def test_gate_fails_when_checkout_has_an_under_tripwire_version_of_the_same_path(self):
         """Closer to the issue's own repro than the "file missing" case above:
@@ -127,7 +130,7 @@ class TestWorkingTreeDisagreesWithHead(ModuleGateRefSizeTestCase):
         mid_sha = _commit(self.repo, "feat: add shared.py under the tripwire")
 
         _git(self.repo, "checkout", "-b", "feature")
-        _write_text(self.repo, "shared.py", 450)
+        _write_text(self.repo, "shared.py", OVER)
         head_sha = _commit(self.repo, "feat: grow shared.py past the tripwire")
 
         # Leave the checkout at mid_sha's content (under the tripwire) while
@@ -142,7 +145,7 @@ class TestWorkingTreeDisagreesWithHead(ModuleGateRefSizeTestCase):
 
         self.assertEqual(rc, 1, f"expected FAIL, got rc={rc}, output:\n{out}")
         self.assertIn("shared.py", out)
-        self.assertIn("450 lines", out)
+        self.assertIn(f"{OVER} lines", out)
 
 
 class TestBaseSizeComesFromTheMergeBase(ModuleGateRefSizeTestCase):

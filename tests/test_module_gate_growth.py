@@ -25,6 +25,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import module_gate  # noqa: E402
 import module_scan  # noqa: E402
 
+# Fixture sizes are relative to the built-in default, so a change to it does
+# not need a sweep through this file.
+T = module_scan.DEFAULT_TRIPWIRE
+# A size over the production tripwire but under the test-file one.
+MID_TEST = (T + module_scan.DEFAULT_TEST_TRIPWIRE) // 2
+
 
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
@@ -116,25 +122,25 @@ class GrowthTestCase(unittest.TestCase):
 
 
 class TestNewFile(GrowthTestCase):
-    def test_new_production_file_over_400_is_required(self):
-        rc, out = self._change("pkg/hook.py", None, 538)
+    def test_new_production_file_over_the_default_is_required(self):
+        rc, out = self._change("pkg/hook.py", None, T + 138)
         self.assertRequired(rc, out, "pkg/hook.py", "new")
-        self.assertIn("538 lines", out)
+        self.assertIn(f"{T + 138} lines", out)
 
-    def test_new_production_file_at_exactly_400_is_not_listed(self):
-        rc, out = self._change("pkg/edge.py", None, 400)
+    def test_new_production_file_at_exactly_the_default_is_not_listed(self):
+        rc, out = self._change("pkg/edge.py", None, T)
         self.assertEqual(rc, 0)
         self.assertNotIn("pkg/edge.py", out)
 
 
 class TestCrossing(GrowthTestCase):
-    def test_crossing_390_to_410_is_required(self):
-        rc, out = self._change("mod.py", 390, 410)
+    def test_crossing_from_just_under_to_just_over_is_required(self):
+        rc, out = self._change("mod.py", T - 10, T + 10)
         self.assertRequired(rc, out, "mod.py", "crossed")
-        self.assertIn("390 -> 410", out)
+        self.assertIn(f"{T - 10} -> {T + 10}", out)
 
     def test_base_exactly_at_tripwire_then_over_counts_as_crossing(self):
-        rc, out = self._change("mod.py", 400, 401)
+        rc, out = self._change("mod.py", T, T + 1)
         self.assertRequired(rc, out, "mod.py", "crossed")
 
 
@@ -158,24 +164,28 @@ class TestAlreadyOver(GrowthTestCase):
         self.assertSmall(rc, out, "install.py")
 
     def test_proportional_growth_exactly_at_25_percent_is_required(self):
-        """450 lines: min(150, ceil(112.5)) = 113."""
-        rc, out = self._change("mid.py", 450, 563)
+        """450 lines: min(150, ceil(112.5)) = 113. Needs an explicit tripwire
+        below the default: at the default, 25% of any over-tripwire file
+        already reaches the 150-line cap, so the percentage never binds."""
+        rc, out = self._change("mid.py", 450, 563, tripwire=400)
         self.assertRequired(rc, out, "mid.py", "grew")
         self.assertIn("growth limit +113", out)
 
     def test_proportional_growth_one_below_25_percent_is_small(self):
-        rc, out = self._change("mid.py", 450, 562)
+        rc, out = self._change("mid.py", 450, 562, tripwire=400)
         self.assertSmall(rc, out, "mid.py")
 
     def test_growth_is_net_not_churn(self):
-        """A rewrite of a 500-line file into 500 *different* lines adds 500
-        lines gross but grows by zero net -- not a balloon."""
-        _write(self.repo, "rewrite.py", 500, token="x")
+        """A rewrite of an over-tripwire file into the same number of
+        *different* lines adds that many lines gross but grows by zero net --
+        not a balloon."""
+        n = T + 100
+        _write(self.repo, "rewrite.py", n, token="x")
         base = _commit(self.repo, "feat: add rewrite.py")
-        _write(self.repo, "rewrite.py", 500, token="y")
+        _write(self.repo, "rewrite.py", n, token="y")
         head = _commit(self.repo, "refactor: rewrite rewrite.py")
         numstat = module_gate.numstat(self.repo, base, head)
-        self.assertEqual(numstat["rewrite.py"], (500, 500))  # real churn
+        self.assertEqual(numstat["rewrite.py"], (n, n))  # real churn
 
         rc, out = _run_gate(self.repo, base=base, head=head)
 
@@ -185,7 +195,7 @@ class TestAlreadyOver(GrowthTestCase):
         _write(self.repo, "install.py", 1000)
         base = _commit(self.repo, "feat: add install.py")
         _write(self.repo, "install.py", 1010)
-        _write(self.repo, "born_big.py", 500)
+        _write(self.repo, "born_big.py", T + 100)
         head = _commit(self.repo, "feat: two changes")
 
         rc, out = _run_gate(self.repo, base=base, head=head)
@@ -195,14 +205,14 @@ class TestAlreadyOver(GrowthTestCase):
 
 
 class TestTestFiles(GrowthTestCase):
-    def test_new_600_line_test_file_is_not_required(self):
-        rc, out = self._change("tests/test_big.py", None, 600)
+    def test_new_test_file_over_the_production_tripwire_is_not_required(self):
+        rc, out = self._change("tests/test_big.py", None, MID_TEST)
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
         self.assertNotIn("tests/test_big.py", out)  # under its tripwire
 
-    def test_new_600_line_test_named_file_outside_tests_dir_is_not_required(self):
-        rc, out = self._change("pkg/widget_test.py", None, 600)
+    def test_new_over_tripwire_test_named_file_outside_tests_dir_is_not_required(self):
+        rc, out = self._change("pkg/widget_test.py", None, MID_TEST)
         self.assertEqual(rc, 0, out)
 
     def test_test_file_crossing_800_is_required(self):
@@ -241,7 +251,7 @@ class TestAcknowledgedHitStillPasses(GrowthTestCase):
         self.assertIn("[grew]", out)
 
     def test_acknowledged_new_hit_passes(self):
-        _write(self.repo, "born_big.py", 500)
+        _write(self.repo, "born_big.py", T + 100)
         head = _commit(
             self.repo, "feat: add\n\nModule-check: born_big.py - one reason to change"
         )
@@ -256,8 +266,10 @@ class TestCliGrowthFlags(GrowthTestCase):
         self.assertRequired(rc, out, "install.py", "grew")
 
     def test_growth_percent_flag_lowers_the_proportional_bar(self):
-        """450 at 10%: ceil(45) = 45 < 150, so +45 is required."""
-        rc, out = self._change("mid.py", 450, 495, growth_percent=10)
+        """At 10% a file just over the default needs less than the 150-line
+        cap: ceil(10% of base) is required."""
+        base = T + 50
+        rc, out = self._change("mid.py", base, base + -(-base // 10), growth_percent=10)
         self.assertRequired(rc, out, "mid.py", "grew")
 
 
@@ -328,7 +340,7 @@ class TestResolveConfig(unittest.TestCase):
 
     def test_missing_file_gives_defaults(self):
         cfg = module_scan.resolve_config(self.path)
-        self.assertEqual(cfg, module_scan.TripwireConfig(400, 800, 150, 25))
+        self.assertEqual(cfg, module_scan.TripwireConfig(T, 800, 150, 25))
 
     def test_all_four_overrides_are_parsed(self):
         cfg = self._config(
@@ -343,7 +355,7 @@ class TestResolveConfig(unittest.TestCase):
 
     def test_each_field_falls_back_independently(self):
         cfg = self._config("## Architecture\n\nTest tripwire: 1000 lines.\n")
-        self.assertEqual(cfg, module_scan.TripwireConfig(400, 1000, 150, 25))
+        self.assertEqual(cfg, module_scan.TripwireConfig(T, 1000, 150, 25))
 
     def test_placeholders_are_not_overrides(self):
         cfg = self._config(
@@ -410,7 +422,8 @@ class TestConfigEndToEnd(GrowthTestCase):
 
     def test_growth_percent_from_claude_md(self):
         self._declare("Module growth: 10%.")
-        rc, out = self._change("mid.py", 450, 495)
+        base = T + 50
+        rc, out = self._change("mid.py", base, base + -(-base // 10))
         self.assertRequired(rc, out, "mid.py", "grew")
 
     def test_placeholders_in_claude_md_keep_the_defaults(self):
