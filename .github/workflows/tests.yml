@@ -537,13 +537,13 @@ jobs:
   # failure here is reported by `main-health`. `scripts/codex_mirror_pr.py` holds
   # the logic and, in its docstring, the rationale: the exit codes of
   # `gen_codex_agents.py --check`, the never-overwrite-a-human rule, the stale-run
-  # guard, why the PR needs a `gh workflow run` (a push made with the default
-  # GITHUB_TOKEN triggers nothing), and the retry of a lost dispatch.
+  # guard. Runs on a PR opened with GITHUB_TOKEN wait for maintainer approval, so
+  # the PR body tells a maintainer to approve them; nothing is dispatched.
   #
   # PERMISSIONS: `contents: write` to push the bot branch, `pull-requests: write`
-  # to open, comment on and close the PR, `actions: write` to dispatch (and to
-  # list runs). Public repo, public logs. No third-party action is used; `gh` and
-  # `git` only. `fetch-depth: 0` is needed for the merge-ancestry checks.
+  # to open, comment on and close the PR. Public repo, public logs. No
+  # third-party action is used; `gh` and `git` only. `fetch-depth: 0` is needed
+  # for the merge-ancestry checks.
   #
   # No `unittest discover` step lives in this job, so docs_site/test_ci_coverage
   # has nothing to say about its `if:`. Do not add one.
@@ -560,7 +560,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: write
     concurrency:
       group: codex-mirror
       cancel-in-progress: false

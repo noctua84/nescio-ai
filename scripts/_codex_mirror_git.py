@@ -3,10 +3,9 @@
 `Shell` wraps the single injectable subprocess seam (`run(argv)`; production
 passes `run_cmd`) and turns a missing binary, a hang or a failed command into
 `CmdError`. The steps below answer questions about the remote: is the bot branch
-safe to overwrite, is there an open refresh PR, has the bot already stood down,
-does the branch tip have a `tests.yml` run. `codex_mirror_pr.py` owns the flow
-and the rationale; this module has no policy of its own beyond "fail closed when
-git cannot say who wrote the tip".
+safe to overwrite, is there an open refresh PR, and has the bot already stood
+down. `codex_mirror_pr.py` owns the flow and the rationale; this module has no
+policy of its own beyond "fail closed when git cannot say who wrote the tip".
 """
 
 from __future__ import annotations
@@ -172,10 +171,3 @@ def stand_down_already_said(sh: Shell, repo: str, pr: str) -> bool:
         f".comments[] | select(.author.login | IN({logins})) | .body",
     ])
     return STAND_DOWN_MARKER in (bodies or "")
-
-
-def has_test_run(sh: Shell, repo: str, tip: str) -> bool:
-    """Is there a `tests.yml` run at `tip`? A failed or garbled lookup says no."""
-    count = sh.try_out(["gh", "api", f"repos/{repo}/actions/workflows/tests.yml/runs"
-                        f"?head_sha={tip}", "--jq", ".total_count"])
-    return bool(count and count.isdigit() and int(count) > 0)

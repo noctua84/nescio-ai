@@ -76,14 +76,14 @@ class _FakeWorld:
     what `git ls-remote` reports ("" = the branch does not exist). `commits`
     maps a sha to `{an, cn, ce, parents}`; `on_main` is the set of shas that are
     ancestors of origin/main. `pr` is the open refresh PR number or None.
-    `comments` are `(login, body)` on that PR. `runs` is what the run-count
-    lookup prints. `fail(argv)` returning True makes that call exit 1;
+    `comments` are `(login, body)` on that PR. `fail(argv)` returning True makes
+    that call exit 1;
     `raise_exc` makes every call raise (a missing binary, a timeout).
     """
 
     def __init__(self, *, check_rcs=(1, 0), gen_rc=0, porcelain=" M x.toml\n",
                  main_tip=SHA, remote_tip="", commits=None, on_main=(), pr=None,
-                 comments=(), runs="0", fail=None, raise_exc=None, diff_clean=False,
+                 comments=(), fail=None, raise_exc=None, diff_clean=False,
                  gen_out="generator says hi\n", gen_err="", ):
         self.check_rcs = list(check_rcs)
         self.gen_rc = gen_rc
@@ -96,7 +96,6 @@ class _FakeWorld:
         self.on_main = set(on_main)
         self.pr = pr
         self.comments = list(comments)
-        self.runs = runs
         self.fail = fail or (lambda argv: False)
         self.raise_exc = raise_exc
         self.diff_clean = diff_clean
@@ -185,8 +184,6 @@ class _FakeWorld:
     def _gh_api(self, argv, rest):
         if rest[0] == f"repos/{REPO}/commits/main":
             return self._done(argv, self.main_tip + "\n")
-        if rest[0].startswith(f"repos/{REPO}/actions/workflows/tests.yml/runs?head_sha="):
-            return self._done(argv, self.runs + "\n")
         raise AssertionError(f"unexpected gh api: {argv}")
 
     def _gh_pr_list(self, argv, rest):
@@ -205,9 +202,6 @@ class _FakeWorld:
     def _gh_pr_create(self, argv, rest):
         return self._done(argv, "https://github.com/owner/repo/pull/9\n")
 
-    def _gh_workflow_run(self, argv, rest):
-        return self._done(argv)
-
     # ── queries over the recorded calls ──
     def calls_of(self, *prefix: str) -> list[list[str]]:
         """Calls whose verb (ignoring `git -c k=v`) starts with `prefix`."""
@@ -223,12 +217,18 @@ class _FakeWorld:
     def writes(self) -> list[list[str]]:
         """Every call that changes the repo, the remote or GitHub."""
         verbs = [("git", "add"), ("git", "switch"), ("git", "commit"), ("git", "push"),
-                 ("gh", "pr", "close"), ("gh", "pr", "comment"), ("gh", "pr", "create"),
-                 ("gh", "workflow", "run")]
+                 ("gh", "pr", "close"), ("gh", "pr", "comment"), ("gh", "pr", "create")]
         return [c for v in verbs for c in self.calls_of(*v)]
 
     def gh_writes(self) -> list[list[str]]:
         return [c for c in self.writes() if c[0] == "gh"]
+
+    def dispatches(self) -> list[list[str]]:
+        """Every call that starts a workflow run or looks at workflow runs."""
+        return [c for c in self.calls
+                if c[:2] == ["gh", "workflow"]
+                or any("actions/workflows" in a or "actions/runs" in a.replace(RUN_URL, "")
+                       for a in c)]
 
     def generator_flags(self) -> list[list[str]]:
         return [c[2:] for c in self.calls if c[1].endswith("gen_codex_agents.py")]
@@ -541,10 +541,10 @@ class StandDownTests(unittest.TestCase):
         self.assertEqual(world.calls_of("git", "push"), [])
 
 
-# ── push, create, dispatch ─────────────────────────────────────────────────
+# ── push and create ────────────────────────────────────────────────────────
 
 
-class PushAndDispatchTests(unittest.TestCase):
+class PushAndCreateTests(unittest.TestCase):
     def test_new_branch_push_requires_that_it_does_not_exist(self):
         world = _FakeWorld(remote_tip="", pr=None)
         self.assertEqual(_main(world)[0], 0)
@@ -575,27 +575,25 @@ class PushAndDispatchTests(unittest.TestCase):
         self.assertIn(SRC, messages[1])
         self.assertIn(RUN_URL, messages[1])
 
-    def test_commit_precedes_push_which_precedes_dispatch(self):
+    def test_commit_precedes_push_which_precedes_pr_create(self):
         world = _FakeWorld()
         _main(world)
         names = [world._verb(w)[0] for w in world.writes()]
-        self.assertEqual(
-            names,
-            ["git add", "git switch", "git commit", "git push", "gh pr create",
-             "gh workflow run"],
-        )
+        self.assertEqual(names, ["git add", "git switch", "git commit", "git push",
+                                 "gh pr create"])
 
     def test_no_churn_when_the_branch_already_has_this_regeneration(self):
-        world = _FakeWorld(remote_tip=TIP, pr="42", diff_clean=True, runs="1")
+        world = _FakeWorld(remote_tip=TIP, pr="42", diff_clean=True)
         code, out, err = _main(world)
         self.assertEqual(code, 0, err)
         self.assertEqual(world.calls_of("git", "push") + world.calls_of("git", "commit")
                          + world.calls_of("git", "switch"), [])
         self.assertIn("not pushing", out)
+        self.assertEqual(world.gh_writes(), [])
         diff = world.calls_of("git", "diff")[0]
         self.assertEqual(diff, ["git", "diff", "--cached", "--quiet", TIP, "--", AGENTS])
 
-    def test_new_pr_is_created_with_the_facts_and_dispatches(self):
+    def test_new_pr_is_created_with_the_facts(self):
         world = _FakeWorld(remote_tip="", pr=None)
         self.assertEqual(_main(world)[0], 0)
         create = world.calls_of("gh", "pr", "create")[0]
@@ -606,18 +604,18 @@ class PushAndDispatchTests(unittest.TestCase):
         body = _flag(create, "--body")
         self.assertIn(SRC, body)
         self.assertIn(RUN_URL, body)
-        run = world.calls_of("gh", "workflow", "run")
-        self.assertEqual(run, [["gh", "workflow", "run", "tests.yml", "--repo", REPO,
-                                "--ref", BRANCH]])
 
-    def test_existing_pr_is_not_recreated_but_a_push_dispatches(self):
+    def test_pr_body_asks_a_maintainer_to_approve_the_workflow_runs(self):
+        world = _FakeWorld(remote_tip="", pr=None)
+        self.assertEqual(_main(world)[0], 0)
+        body = _flag(world.calls_of("gh", "pr", "create")[0], "--body")
+        self.assertIn("Approve workflows to run", body)
+
+    def test_existing_pr_is_not_recreated_when_a_push_refreshes_it(self):
         world = _FakeWorld(remote_tip=TIP, pr="42", diff_clean=False)
         self.assertEqual(_main(world)[0], 0)
         self.assertEqual(world.calls_of("gh", "pr", "create"), [])
-        self.assertEqual(len(world.calls_of("gh", "workflow", "run")), 1)
-        self.assertEqual(
-            [c for c in world.calls_of("gh", "api") if "runs?head_sha=" in c[2]], []
-        )
+        self.assertEqual(len(world.calls_of("git", "push")), 1)
 
     def test_update_branch_tip_is_overwritten_not_stood_down(self):
         base, main_commit = _sha(1), _sha(2)
@@ -630,54 +628,34 @@ class PushAndDispatchTests(unittest.TestCase):
         self.assertEqual(len(world.calls_of("git", "push")), 1)
 
 
-# ── L5: a lost dispatch is retried ─────────────────────────────────────────
+# ── no workflow run is ever started or looked up ───────────────────────────
 
 
-class DispatchRetryTests(unittest.TestCase):
-    def _no_churn(self, **kw):
-        return _FakeWorld(remote_tip=TIP, pr="42", diff_clean=True, **kw)
+class NoDispatchTests(unittest.TestCase):
+    """A `workflow_dispatch` run is not linked to the PR and adds no check that
+    counts; the PR's own runs wait for a maintainer to approve them instead."""
 
-    def test_no_run_at_the_tip_dispatches(self):
-        world = self._no_churn(runs="0")
-        code, _, err = _main(world)
+    def test_no_path_dispatches_or_lists_workflow_runs(self):
+        scenarios = {
+            "create": _FakeWorld(remote_tip="", pr=None),
+            "refresh push": _FakeWorld(remote_tip=TIP, pr="42", diff_clean=False),
+            "recreate PR, branch current": _FakeWorld(remote_tip=TIP, pr=None, diff_clean=True),
+            "no churn": _FakeWorld(remote_tip=TIP, pr="42", diff_clean=True),
+            "in sync, PR open": _FakeWorld(check_rcs=[0], remote_tip=TIP, pr="42"),
+            "in sync, no PR": _FakeWorld(check_rcs=[0]),
+            "stood down": _FakeWorld(remote_tip=TIP, pr="42", commits={TIP: _human_commit()}),
+        }
+        for name, world in scenarios.items():
+            with self.subTest(path=name):
+                _main(world)
+                self.assertEqual(world.dispatches(), [])
+
+    def test_no_churn_path_prints_and_makes_no_gh_write(self):
+        world = _FakeWorld(remote_tip=TIP, pr="42", diff_clean=True)
+        code, out, err = _main(world)
         self.assertEqual(code, 0, err)
-        lookup = [c for c in world.calls_of("gh", "api") if "runs?head_sha=" in c[2]]
-        self.assertEqual(lookup, [["gh", "api",
-                                   f"repos/{REPO}/actions/workflows/tests.yml/runs?head_sha={TIP}",
-                                   "--jq", ".total_count"]])
-        self.assertEqual(len(world.calls_of("gh", "workflow", "run")), 1)
-        self.assertEqual(world.calls_of("git", "push"), [])
-
-    def test_a_run_at_the_tip_does_not_dispatch(self):
-        for count in ("1", "7"):
-            with self.subTest(count=count):
-                world = self._no_churn(runs=count)
-                self.assertEqual(_main(world)[0], 0)
-                self.assertEqual(world.gh_writes() + world.calls_of("git", "push"), [])
-
-    def test_lookup_failure_dispatches_anyway(self):
-        world = self._no_churn(runs="5", fail=lambda a: "runs?head_sha=" in " ".join(a))
-        code, _, err = _main(world)
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(world.calls_of("gh", "workflow", "run")), 1)
-
-    def test_unparseable_count_dispatches_anyway(self):
-        for junk in ("", "null", "many", "-1"):
-            with self.subTest(junk=junk):
-                world = self._no_churn(runs=junk)
-                self.assertEqual(_main(world)[0], 0)
-                self.assertEqual(len(world.calls_of("gh", "workflow", "run")), 1)
-
-    def test_the_lookup_is_not_made_when_something_was_pushed(self):
-        world = _FakeWorld(remote_tip=TIP, pr="42", diff_clean=False)
-        _main(world)
-        self.assertEqual([c for c in world.calls_of("gh", "api") if "runs?head_sha=" in c[2]], [])
-
-    def test_a_failed_dispatch_is_a_red_job(self):
-        world = self._no_churn(runs="0", fail=lambda a: a[:3] == ["gh", "workflow", "run"])
-        code, out, _ = _main(world)
-        self.assertEqual(code, 1)
-        self.assertIn("workflow run", out)
+        self.assertIn("not pushing", out)
+        self.assertEqual(world.writes(), [["git", "add", "--", AGENTS]])
 
 
 # ── failures the bash's `set -e` turned red ────────────────────────────────
@@ -690,18 +668,17 @@ class FailureTests(unittest.TestCase):
         self.assertIn("::error", out)
         self.assertIn(needle, out)
 
-    def test_push_failure_is_red_and_does_not_dispatch(self):
+    def test_push_failure_is_red_and_opens_no_pr(self):
         world = _FakeWorld(fail=lambda a: a[:2] == ["git", "push"])
         self._red(world, "git push")
-        self.assertEqual(world.calls_of("gh", "workflow", "run"), [])
+        self.assertEqual(world.calls_of("gh", "pr", "create"), [])
 
     def test_commit_failure_is_red(self):
         self._red(_FakeWorld(fail=lambda a: "commit" in a and a[0] == "git"), "git commit")
 
-    def test_pr_create_failure_is_red_and_does_not_dispatch(self):
+    def test_pr_create_failure_is_red(self):
         world = _FakeWorld(fail=lambda a: a[:3] == ["gh", "pr", "create"])
         self._red(world, "pr create")
-        self.assertEqual(world.calls_of("gh", "workflow", "run"), [])
 
     def test_pr_close_failure_is_red(self):
         world = _FakeWorld(check_rcs=[0], pr="42", remote_tip=TIP,

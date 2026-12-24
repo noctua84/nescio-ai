@@ -45,23 +45,15 @@ on. The job's `concurrency` group serialises the runs. When the regenerated file
 already equal the branch's, nothing is pushed at all, so a long-lived drift does
 not churn the branch on every push to main.
 
-**Why `gh workflow run` after the push.** A push or PR made with the default
-GITHUB_TOKEN does not trigger any workflow, so the bot PR would sit without the
-required `tests` check and could not be merged. `workflow_dispatch` is the one
-trigger the token IS allowed to fire, and a dispatched `tests` run posts its
-checks on the branch head SHA, which is the PR's head. That needs `actions:
-write`. The dispatched run also runs `docs-tests`, so the PR shows the very job
-it is meant to turn green.
-
-**Retrying a lost dispatch.** If the push happened but the dispatch failed (the
-job went red after the push), the next run finds the branch already carrying the
-regeneration and pushes nothing, so without more it would never dispatch again
-and the PR would stay unmergeable. So when nothing was pushed and the PR already
-existed, it asks whether a `tests.yml` run exists at the branch tip
-(`gh api repos/<repo>/actions/workflows/tests.yml/runs?head_sha=<tip>`, readable
-under `actions: write`, no `checks: read` needed) and dispatches when the count
-is 0. A failed or unparseable lookup also dispatches: a duplicate run is
-harmless, a missing one leaves the PR unmergeable.
+**Why no test run is started here.** A PR opened with the default GITHUB_TOKEN has
+its `pull_request` workflow runs created with conclusion `action_required`: they
+wait for a maintainer to click "Approve workflows to run" on the PR, and approving
+them is what posts the `tests` check that counts toward merging. A
+`workflow_dispatch` run (`gh workflow run`) does NOT stand in for them: its check
+suite is not linked to the PR, so `statusCheckRollup` omits it, `gh pr checks
+--required` reports nothing and the PR stays BLOCKED. The bot therefore dispatches
+nothing and says so in the PR body, which asks a maintainer to approve the runs
+(again after every refresh push, which creates a fresh set that also waits).
 
 **The job ends green when it opens or updates a PR.** The red is already shown by
 `docs-tests` and reported by `main-health`; turning this job red as well would
@@ -80,8 +72,8 @@ output is captured and discarded unless the command fails. No bare `#N` appears 
 any generated text: release-please would read it as a closing reference.
 
 PERMISSIONS (set on the job): `contents: write` to push the bot branch,
-`pull-requests: write` to open, comment on and close the PR, `actions: write` to
-dispatch and to list runs. No third-party action is used; `gh` and `git` only.
+`pull-requests: write` to open, comment on and close the PR. Nothing needs
+`actions: write`. No third-party action is used; `gh` and `git` only.
 
 Layout: this file is the flow and the rationale. `_codex_mirror_git.py` holds the
 single subprocess seam and the git / gh questions (`tip_is_bot_safe` lives there);
@@ -110,7 +102,6 @@ from _codex_mirror_git import (  # noqa: F401
     Remote,
     Runner,
     Shell,
-    has_test_run,
     inspect_remote,
     open_pr,
     run_cmd,
@@ -229,7 +220,6 @@ def mirror(sh: Shell, ctx: Context) -> int:
     if not remote.safe:
         return stand_down(sh, ctx, src, pr, remote)
 
-    pushed = False
     clean = remote.tip and sh.exec(
         ["git", "diff", "--cached", "--quiet", remote.tip, "--", AGENTS_DIR], check=False
     ).returncode == 0
@@ -242,20 +232,10 @@ def mirror(sh: Shell, ctx: Context) -> int:
         # An empty expectation after the colon means "the branch must not exist".
         sh.exec(["git", "push", f"--force-with-lease=refs/heads/{BRANCH}:{remote.tip}",
                  "origin", f"HEAD:refs/heads/{BRANCH}"])
-        pushed = True
 
-    created = pr is None
-    if created:
+    if pr is None:
         sh.exec(["gh", "pr", "create", "--repo", ctx.repo, "--base", "main", "--head", BRANCH,
                  "--title", SUBJECT, "--body", pr_body(src, ctx.run_url)])
-
-    if pushed or created:
-        sh.exec(["gh", "workflow", "run", "tests.yml", "--repo", ctx.repo, "--ref", BRANCH])
-    elif has_test_run(sh, ctx.repo, remote.tip):
-        print(f"A tests.yml run already exists at {remote.tip[:7]}; not dispatching again.")
-    else:  # a previous dispatch was lost (or the lookup failed): see the module docstring
-        print(f"No tests.yml run found at {remote.tip[:7]}; dispatching one.")
-        sh.exec(["gh", "workflow", "run", "tests.yml", "--repo", ctx.repo, "--ref", BRANCH])
     return EXIT_OK
 
 
