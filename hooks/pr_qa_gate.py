@@ -41,7 +41,8 @@ from qa_verdict_store import (
 
 MIN_REASON = 15
 _LOG_DEPTH = "20"
-# A reason that only documents the syntax, e.g. ``<reason>`` or ``<…>``.
+# A reason that opens with `<...>` documents the syntax (``<reason>``, ``<…>``, or the
+# template's own ``<reason> is how you bypass...``); it is not a reason someone wrote.
 _PLACEHOLDER = re.compile(r"<[^<>]*>")
 _MARKUP = "`*_ \t"
 
@@ -68,7 +69,7 @@ def _short_reason(reason: str) -> str:
 
 # --- override ----------------------------------------------------------------
 def _is_placeholder(reason: str) -> bool:
-    return _PLACEHOLDER.fullmatch(reason.strip(_MARKUP)) is not None
+    return _PLACEHOLDER.match(reason.strip(_MARKUP)) is not None
 
 
 def _override(req: PrRequest, raw: str | None) -> tuple[str | None, str | None]:

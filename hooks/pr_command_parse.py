@@ -62,6 +62,14 @@ _HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][\w-]*)\1")
 _PS_HERESTRING = re.compile(r"@(['\"])[ \t]*\r?\n.*?\r?\n\1@", re.DOTALL)
 _MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/|$)")
 _BODY_FILE_CAP = 2_000_000
+# Prefilter widening: drop `\<newline>` (bash) and backtick-newline (PowerShell) so a
+# command split over lines still reads as one.
+_CONTINUATION = re.compile(r"[\\`]\r?\n")
+_NEWLINE = re.compile(r"\r?\n")
+# Scope markers `_mark_scopes` puts between segments; `\x01` is stripped from the
+# command first, so user text cannot forge one.
+_SCOPE_OPEN = "\x01SCOPE_OPEN"
+_SCOPE_CLOSE = "\x01SCOPE_CLOSE"
 
 # Words that may precede the command word at the start of a segment.
 _SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "do", "while", "until",
@@ -121,7 +129,8 @@ def is_candidate(event: dict) -> bool:
         name = event.get("tool_name")
         if name in _SHELL_TOOLS:
             cmd = (event.get("tool_input") or {}).get("command")
-            return isinstance(cmd, str) and _CANDIDATE.search(cmd) is not None
+            return (isinstance(cmd, str)
+                    and _CANDIDATE.search(_CONTINUATION.sub("", cmd)) is not None)
         return isinstance(name, str) and _MCP_TOOL.match(name) is not None
     except Exception:
         return False
@@ -247,6 +256,70 @@ def _strip_heredocs(command: str, powershell: bool) -> str:
     return "".join(out)
 
 
+def _join_continuations(command: str, powershell: bool) -> str:
+    """Remove line continuations (bash ``\\<newline>``, PowerShell backtick-newline,
+    ``\\r\\n`` too) outside single quotes, as the shell does, so ``gh \\<nl> pr
+    create`` reads as one command. Dropped, not spaced: ``g\\<nl>h`` is ``gh``."""
+    esc = "`" if powershell else "\\"
+    if esc not in command:
+        return command
+    out: list[str] = []
+    quote = ""
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if ch == esc and quote != "'" and i + 1 < n:
+            m = _NEWLINE.match(command, i + 1)
+            if m:
+                i = m.end()
+            else:
+                out.append(ch + command[i + 1])
+                i += 2
+            continue
+        if ch in "'\"":
+            quote = "" if quote == ch else (quote or ch)
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _mark_scopes(command: str) -> str:
+    """Bash only. ``_split_segments`` drops ``(``, ``)`` and backticks, which hides
+    where a subshell or command substitution ends. Put a marker segment in their
+    place so ``_scan`` can restore the cwd at the close. Quote handling matches the
+    splitter, so a paren inside quotes is left alone."""
+    out: list[str] = []
+    quote = ""
+    in_tick = False
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                out.append(command[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch == "\\" and i + 1 < n:
+            out.append(ch + command[i + 1])
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif ch == "(":
+            out.append(f";{_SCOPE_OPEN};")
+        elif ch == ")":
+            out.append(f";{_SCOPE_CLOSE};")
+        elif ch == "`":
+            out.append(f";{_SCOPE_CLOSE if in_tick else _SCOPE_OPEN};")
+            in_tick = not in_tick
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
     target = None
     i = 0
@@ -270,14 +343,27 @@ def _chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
 
 
 def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
-    segments = _split_segments(_strip_heredocs(command, powershell), powershell=powershell)
+    text = _strip_heredocs(command, powershell)
+    text = _join_continuations(text, powershell).replace("\x01", "")
+    if not powershell:
+        text = _mark_scopes(text)
+    segments = _split_segments(text, powershell=powershell)
     if segments is None:
-        if _FALLBACK.search(command):
+        if _FALLBACK.search(_join_continuations(command, powershell)):
             raise ParseError("unbalanced quotes in a command that creates a PR")
         return []
     cwd, found = event_cwd, []
     cd_names = _CD_PS if powershell else _CD_BASH
+    scopes: list[str] = []  # cwd saved at each open paren / backtick
     for seg in segments:
+        marker = seg.strip()
+        if marker == _SCOPE_OPEN:
+            scopes.append(cwd)
+            continue
+        if marker == _SCOPE_CLOSE:
+            if scopes:  # a stray `)` (a `case` pattern) has nothing to restore
+                cwd = scopes.pop()
+            continue
         try:
             # Read backslashes before ordinary characters as path separators.
             words = shlex.split(re.sub(r"\\(?=[A-Za-z0-9._-])", "/", seg), posix=True)

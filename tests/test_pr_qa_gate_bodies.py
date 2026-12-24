@@ -46,6 +46,31 @@ class OverrideTest(GateRepoCase):
         self.assertNotIn("too short", reason)
         self.assertEqual(self.override_lines(), [])
 
+    def test_placeholder_prefix_counts_as_no_override(self):
+        # The template line `QA-Override: <reason> is how you bypass...` is not a reason.
+        for text in ["<reason> is how you bypass the gate",
+                     "<reason>: user said ship it without review",
+                     "`<reason>` is how you bypass the gate",
+                     "<the user's own words> then more text to pass length"]:
+            with self.subTest(text=text):
+                reason = self.assert_deny(
+                    self.bash(f'gh pr create --title t --body "QA-Override: {text}"'),
+                    "missing verdict")
+                self.assertNotIn("too short", reason)
+                self.assertEqual(self.override_lines(), [])
+
+    def test_placeholder_prefix_in_a_body_file_counts_as_no_override(self):
+        (self.repo / "body.md").write_text(
+            "Summary\n\nQA-Override: <reason> is how you bypass the gate\n", encoding="utf-8")
+        self.assert_deny(self.bash("gh pr create --title t --body-file body.md"),
+                         "missing verdict")
+        self.assertEqual(self.override_lines(), [])
+
+    def test_angle_bracket_later_in_the_reason_is_still_an_override(self):
+        self.assert_allow(self.bash(
+            'gh pr create --title t --body "QA-Override: user said ship <it> without review"'))
+        self.assertEqual(len(self.override_lines()), 1)
+
     def test_row19_body_without_override_denies(self):
         self.assert_deny(
             self.bash('gh pr create --title t --body "Just a normal PR body."'),

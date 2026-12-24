@@ -627,6 +627,94 @@ class McpTest(_TempDirCase):
 
 # --- find_override ------------------------------------------------------------
 
+class LineContinuationTest(_TempDirCase):
+    CONTINUED = [
+        "gh \\\n  pr create --fill",
+        "gh \\\r\n  pr create --fill",
+        "gh pr \\\n  create --fill",
+        "gh -R o/r \\\n pr create --fill",
+        "g\\\nh pr create --fill",
+        "cd sub && gh \\\n pr create --head x",
+    ]
+
+    def test_continued_commands_are_candidates_and_parse(self):
+        for cmd in self.CONTINUED:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(pcp.is_candidate(_bash(cmd)))
+                reqs = pcp.parse(_bash(cmd, str(self.root)))
+                self.assertEqual([r.kind for r in reqs], ["gh_pr_create"])
+
+    def test_continued_gh_api_is_a_candidate_and_parses(self):
+        cmd = "gh api \\\n  repos/o/r/pulls -X POST \\\n -f head=x -f base=main"
+        self.assertTrue(pcp.is_candidate(_bash(cmd)))
+        req = self.one(_bash(cmd, str(self.root)))
+        self.assertEqual((req.kind, req.head, req.base), ("gh_api", "x", "main"))
+
+    def test_powershell_backtick_newline(self):
+        for cmd in ["gh `\n  pr create --fill", "gh `\r\n  pr create --fill"]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(pcp.is_candidate(_ps(cmd)))
+                self.assertEqual(self.one(_ps(cmd, str(self.root))).kind, "gh_pr_create")
+
+    def test_single_quoted_backslash_newline_is_literal(self):
+        # Inside single quotes the backslash is text: this is an echo, not a PR.
+        cmd = "echo 'gh \\\n pr create'"
+        self.assertEqual(pcp.parse(_bash(cmd, str(self.root))), [])
+
+    def test_continuation_does_not_hide_an_unbalanced_quote(self):
+        with self.assertRaises(pcp.ParseError):
+            pcp.parse(_bash("gh \\\n pr create --title 'oops", str(self.root)))
+
+
+class SubshellCwdScopeTest(_TempDirCase):
+    def cwd_of(self, cmd: str):
+        return self.one(_bash(cmd, str(self.root))).cwd
+
+    def test_cd_in_a_subshell_does_not_leak(self):
+        for cmd in ["(cd sub) ; gh pr create",
+                    "(cd sub); gh pr create",
+                    "(cd sub && true) && gh pr create",
+                    "(cd sub\n)\ngh pr create",
+                    f'(cd "{self.other.as_posix()}"); gh pr create']:
+            with self.subTest(cmd=cmd):
+                self.assertSamePath(self.cwd_of(cmd), self.root)
+
+    def test_command_substitution_does_not_leak(self):
+        for cmd in ["x=$(cd sub; pwd); gh pr create",
+                    "echo $(cd sub && pwd) && gh pr create",
+                    "x=`cd sub; pwd`; gh pr create"]:
+            with self.subTest(cmd=cmd):
+                self.assertSamePath(self.cwd_of(cmd), self.root)
+
+    def test_cd_inside_the_subshell_still_applies_there(self):
+        self.assertSamePath(self.cwd_of("(cd sub && gh pr create)"), self.root / "sub")
+        self.assertSamePath(self.cwd_of("echo $(cd sub; gh pr create)"), self.root / "sub")
+
+    def test_cd_before_and_after_the_subshell_compose(self):
+        req = self.one(_bash("cd sub; (cd .. ); gh pr create", str(self.root)))
+        self.assertSamePath(req.cwd, self.root / "sub")
+
+    def test_nested_subshells_restore_each_level(self):
+        (self.root / "sub" / "deeper").mkdir()
+        cmd = "cd sub; (cd deeper; (cd ..); gh pr create --head a); gh pr create --head b"
+        reqs = pcp.parse(_bash(cmd, str(self.root)))
+        self.assertSamePath(reqs[0].cwd, self.root / "sub" / "deeper")
+        self.assertSamePath(reqs[1].cwd, self.root / "sub")
+
+    def test_parens_inside_quotes_are_not_scopes(self):
+        cmd = "cd sub && echo '(' && gh pr create --title 'a ) b'"
+        self.assertSamePath(self.cwd_of(cmd), self.root / "sub")
+
+    def test_stray_close_paren_does_not_raise(self):
+        cmd = "case x in x) cd sub;; esac; gh pr create"
+        self.assertEqual([r.kind for r in pcp.parse(_bash(cmd, str(self.root)))],
+                         ["gh_pr_create"])
+
+    def test_forged_marker_text_is_inert(self):
+        cmd = "cd sub; \x01SCOPE_CLOSE; gh pr create"
+        self.assertSamePath(self.cwd_of(cmd), self.root / "sub")
+
+
 class FindOverrideTest(unittest.TestCase):
     def test_absent(self):
         for text in [None, "", "gh pr create --body 'no override here'",
