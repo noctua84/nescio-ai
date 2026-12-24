@@ -1,11 +1,11 @@
 """Regression tests for issue #194: the gate must measure size from `--head`,
 not the working tree.
 
-Kept out of `tests/test_module_gate.py` on purpose. That file sits at 389
-lines against the module tripwire (400 lines then) and `tests/**` is not excluded from
-`module_gate.py`'s own CI run -- growing it here would very likely cross the
-tripwire and force a `Module-check:` acknowledgement onto a PR about
-something else entirely.
+Kept out of `tests/test_module_gate.py` on purpose. When these tests were
+written, that file sat just under the module tripwire (then 400 lines) and
+`tests/**` is not excluded from `module_gate.py`'s own CI run -- growing it
+would likely have crossed the tripwire and forced a `Module-check:`
+acknowledgement onto a PR about something else entirely.
 
 Same house pattern as `test_module_gate.py`: real throwaway git repositories,
 real `git`, `user.email` / `user.name` / `commit.gpgsign` set locally per repo
