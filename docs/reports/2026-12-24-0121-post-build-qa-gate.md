@@ -137,7 +137,7 @@ At HEAD 811e64c:
 - `hooks/pr_command_parse.py:203`: `target = _MSYS_DRIVE.sub(lambda m: m.group(1).upper() + ":/", target)` (in `_chdir` only)
 
 Probe on this machine:
-- `gh pr create --body-file /tmp/body.md` returned `body_file_text='## What\n\nCorrects a factually wrong statement in `release-please.yml`…'`. That is the content of a stale `C:\tmp\body.md` dated Oct 21. `cygpath -w /tmp/body.md` prints `C:\Users\marku\AppData\Local\Temp\body.md`, which is the file gh would actually read.
+- `gh pr create --body-file /tmp/body.md` returned `body_file_text='## What\n\nCorrects a factually wrong statement in `release-please.yml`…'`. That is the content of a stale `C:\tmp\body.md` dated Oct 21. `cygpath -w /tmp/body.md` prints `%LOCALAPPDATA%\Temp\body.md`, which is the file gh would actually read.
 - `--body-file /c/Users/x/body.md` returned `body_file_text=None`.
 
 **Impact:**
