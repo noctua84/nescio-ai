@@ -821,7 +821,9 @@ Which option?
   keeps parsing robust and any override line readable. The body states the
   `reviewer` verdict and links the report.
 - Add a `QA-Override: <reason>` line only on the user's explicit instruction,
-  quoting their words. Never add one on your own judgement.
+  quoting their words. Never add one on your own judgement. Put it at the start
+  of its own line in the body (not in a code fence or backticks), with a real
+  reason of at least 15 characters.
 - Draft PRs are gated like any other. Pushes after the PR exists are **not**
   gated, so after pushing fixes re-run `reviewer` (Step 2) before reporting done.
 

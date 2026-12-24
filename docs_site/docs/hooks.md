@@ -164,8 +164,12 @@ above it is not tied to one agent: it applies to every agent in every repo, once
 script's own prefilter returns before running any subprocess for a command that
 is not a PR command.
 
-It detects `gh pr create`, a `gh api …/pulls` POST, and the MCP
-`create_pull_request` tool. Draft PRs are gated too. The `reviewer`
+It detects `gh pr create` and `gh pr new` (also with global flags such as
+`gh -R owner/repo pr create`, and with a quoted `gh`), a `gh api …/pulls` POST,
+and the MCP `create_pull_request` tool. Draft PRs are gated too. The command is
+recognised after shell keywords (`if`, `!`, `{`, `(`, loops), after wrappers
+(`nice`, `env`, `sudo`, `timeout` and similar), inside `bash -c`, `xargs` and
+`eval`, and across line continuations. The `reviewer`
 (`pyrrho` under the philosopher theme) writes a report headed with the commit,
 tree and verdict, then runs `scripts/record_qa_verdict.py`, which stores a record
 for the head tree. The gate allows the PR when any of these holds:
@@ -180,13 +184,20 @@ for the head tree. The gate allows the PR when any of these holds:
   `docs/`, with the extensions `.md`, `.mdx`, `.rst`, `.txt`, `.png`, `.jpg` or
   `.svg`.
 - **An explicit override.** The command, its `--body-file`, or the MCP body
-  contains `QA-Override: <reason>` with a reason of at least 15 characters. A
-  placeholder such as `<reason>` does not count.
+  contains `QA-Override: <reason>` with a reason of at least 15 characters. It
+  counts only at the start of a line, or right after `--body` / `-b`, and not
+  inside a code fence or backticks. A reason that starts with a placeholder such
+  as `<reason>` does not count.
 
 A `FAIL` verdict denies and names the report. The deny message tells the agent
 to run the reviewer on the exact commit, not to route around the gate, and to
 add `QA-Override:` only when the user explicitly asked for it, quoting their
 words.
+
+On Windows, a `--body-file` given as a Git Bash path (`/tmp/...`, `/c/...`) is
+translated before it is read. `--base` (on the gate and on the recorder) accepts
+`main`, `origin/main`, `refs/...` and a SHA; the recorder exits 2 when an
+explicit base does not resolve.
 
 ### Overrides are logged and surfaced
 
@@ -197,12 +208,18 @@ unseen.
 
 ### Where it fails open and where it fails closed
 
-- **Open:** a working directory outside a git repository is allowed, with a
-  note on stderr.
+- **Open:** only git's own "not a git repository" answer. A working directory
+  outside a git repository is allowed, with a note on stderr.
 - **Closed:** once a command is positively identified as a PR command the gate
-  does not guess. Shell that cannot be parsed but contains a PR command is
-  evaluated against `HEAD` and denied without a verdict. A missing `git` binary
-  denies.
+  does not guess. Any mention of `gh pr create` or `gh pr new` that cannot be
+  parsed is denied. Every git failure other than "not a git repository" also
+  denies with a reason: a timeout, dubious ownership, a missing working
+  directory, a missing `git` binary or any other error.
+
+A `cd` before the PR command is tracked, so the gate checks the repo the command
+will run in. A `cd` inside `( … )` or backticks does not leak out of the
+subshell, and a `cd` into a directory that does not exist keeps the previous
+working directory.
 
 ### Limitations
 
@@ -210,12 +227,20 @@ This is a **guardrail against accidental skips, not a security control.** It
 does not see:
 
 - the GitHub web UI;
-- `gh` run outside Claude's tool calls, or through aliases and wrappers
-  (`bash -c`, `timeout`, `xargs`);
+- `gh` run outside Claude's tool calls, or through shell aliases and functions;
 - `gh api graphql`;
 - PRs opened by CI (release-please, the GitHub Action);
 - pushes after a PR exists, so re-run the reviewer after pushing fixes;
 - Codex, which has no hooks: there the reviewer-before-PR rule is prose only.
+
+Known gaps in the command parser:
+
+- `$(gh pr create)` inside double quotes is not recognised.
+- `cd x | gh pr create` and `cd x & gh pr create` are not tracked for the
+  working directory.
+- `--head` is accepted only as a bare branch name.
+- A rare false deny: `bash -c "git commit -m 'gh pr create'"` is read as a PR
+  command.
 
 ## Where the data lives
 
