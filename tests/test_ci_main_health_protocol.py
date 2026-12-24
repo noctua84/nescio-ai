@@ -70,6 +70,41 @@ class ParseNeedsTests(unittest.TestCase):
             cmh.parse_needs(json.dumps({"x #12": {"result": "failure"}}))
 
 
+# ── carry_cancelled ────────────────────────────────────────────────────────
+
+
+class CarryCancelledTests(unittest.TestCase):
+    def test_cancelled_job_last_reported_failing_stays_failing(self):
+        carried = cmh.carry_cancelled(
+            ["docs-tests"], ["codex-mirror"], frozenset({"docs-tests", "codex-mirror"})
+        )
+        self.assertEqual(carried, ["codex-mirror", "docs-tests"])
+
+    def test_cancelled_job_not_previously_reported_is_not_added(self):
+        carried = cmh.carry_cancelled(["docs-tests"], ["codex-mirror"], frozenset({"docs-tests"}))
+        self.assertEqual(carried, ["docs-tests"])
+
+    def test_previous_failure_that_is_not_cancelled_is_not_carried(self):
+        """A job that ran and passed is green now; only cancelled ones carry."""
+        carried = cmh.carry_cancelled(["lint"], ["tests"], frozenset({"lint", "roadmap"}))
+        self.assertEqual(carried, ["lint"])
+
+    def test_no_previous_set_returns_failing_unchanged(self):
+        self.assertEqual(cmh.carry_cancelled(["lint"], ["tests"], None), ["lint"])
+
+    def test_empty_previous_set_carries_nothing(self):
+        self.assertEqual(cmh.carry_cancelled(["lint"], ["tests"], frozenset()), ["lint"])
+
+    def test_result_is_sorted_and_deduplicated(self):
+        carried = cmh.carry_cancelled(["b", "z"], ["a", "z"], frozenset({"a", "z"}))
+        self.assertEqual(carried, ["a", "b", "z"])
+
+    def test_carried_set_equal_to_previous_decides_noop(self):
+        previous = frozenset({"docs-tests", "codex-mirror"})
+        carried = cmh.carry_cancelled(["docs-tests"], ["codex-mirror"], previous)
+        self.assertEqual(cmh.decide(carried, 12, previous), cmh.NOOP)
+
+
 # ── decide ─────────────────────────────────────────────────────────────────
 
 

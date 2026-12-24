@@ -17,8 +17,8 @@ the `gh` I/O and is the entry point; the tests reach the protocol names through 
 
 **Only `failure` is a failure.** `cancelled` and `skipped` are not. A run in which
 nothing failed but something was cancelled is *inconclusive*: it neither opens an
-issue nor closes one, because a cancelled job proves nothing about whether main
-is healthy.
+issue nor closes one. If something else failed, a cancelled job keeps the state
+the open issue last reported for it (`carry_cancelled`), so it cannot flap.
 
 **Stale runs write nothing.** On a `push`, if `SHA` is no longer the tip of main
 (`gh api repos/<repo>/commits/main`), a newer run reports instead: this one logs a
@@ -75,6 +75,7 @@ from ci_main_health_protocol import (  # noqa: F401
     TITLE,
     InputError,
     assignee_for,
+    carry_cancelled,
     decide,
     format_marker,
     is_stale_push,
@@ -248,13 +249,10 @@ class Run:
     actor: str
 
 
-def report(
-    failing: list[str], cancelled: list[str], ctx: Run, run: GhRunner
-) -> str:
+def report(failing: list[str], cancelled: list[str], ctx: Run, run: GhRunner) -> str:
     """Carry out whatever `decide` calls for; return a one-line description.
 
-    A run with no failures but some cancelled jobs is inconclusive and does
-    nothing at all (see the module docstring).
+    No failures but some cancelled jobs is inconclusive: nothing is done at all.
     """
     if not failing and cancelled:
         return (
@@ -269,6 +267,7 @@ def report(
     if number is not None:
         body, comments, assignees = fetch_issue(run, ctx.repo, number)
         previous = latest_marker(body, comments)
+        failing = carry_cancelled(failing, cancelled, previous)
 
     action = decide(failing, number, previous)
     who = assignee_for(ctx.event, ctx.actor)

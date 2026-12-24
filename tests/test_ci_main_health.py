@@ -297,6 +297,31 @@ class MainCancelledSkippedTests(unittest.TestCase):
         self.assertEqual(len(creates), 1)
         self.assertEqual(cmh.parse_marker(_flag(creates[0], "--body")), frozenset({"lint"}))
 
+    def test_cancelled_job_last_reported_failing_does_not_flap(self):
+        """Previous {docs-tests, codex-mirror}; now docs-tests fails, codex-mirror is cancelled."""
+        gh = _FakeGh(
+            issues=[{"number": 12, "createdAt": "2026-12-01T00:00:00Z"}],
+            views={12: _issue_view(body=cmh.format_marker(["codex-mirror", "docs-tests"]))},
+        )
+        needs = _needs(**{"docs-tests": "failure", "codex-mirror": "cancelled"})
+        code, _, err = _main(_env(needs, event="schedule"), gh)  # schedule: nobody to assign
+        self.assertEqual(code, 0, err)
+        self.assertEqual(gh.writes(), [])
+
+    def test_cancelled_job_not_previously_reported_still_comments_on_new_failure(self):
+        gh = _FakeGh(
+            issues=[{"number": 12, "createdAt": "2026-12-01T00:00:00Z"}],
+            views={12: _issue_view(body=cmh.format_marker(["docs-tests"]))},
+        )
+        code, _, err = _main(_env(_needs(lint="failure", **{"docs-tests": "cancelled"})), gh)
+        self.assertEqual(code, 0, err)
+        comments = gh.calls_of("issue", "comment")
+        self.assertEqual(len(comments), 1)
+        # The carried set is what the comment records: lint is new, docs-tests carried.
+        self.assertEqual(
+            cmh.parse_marker(_flag(comments[0], "--body")), frozenset({"lint", "docs-tests"})
+        )
+
 
 class MainAssigneeTests(unittest.TestCase):
     def test_human_push_create_assigns_actor(self):
