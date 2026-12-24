@@ -187,6 +187,47 @@ class WhereAndWhichHeadTest(GateRepoCase):
         self.assertIn("nowhere-at-all", reason)
         self.assertIn("QA-Override", reason)
 
+    def _head_branch(self, name: str) -> None:
+        """A branch one source commit past main, recorded, then back on feature."""
+        self.branch(name)
+        self.commit(self.repo, {"src/app.py": f"print('{name}')\n"}, f"{name} work")
+        self.record(name)
+        git(self.repo, "checkout", "-q", "feature")
+
+    def test_head_origin_prefix_resolves_remote_tracking_branch(self):
+        self._head_branch("feat-r")
+        git(self.repo, "push", "-q", "origin", "feat-r")
+        git(self.repo, "branch", "-q", "-D", "feat-r")
+        self.assert_allow(self.bash("gh pr create --head origin/feat-r --title t --body b"))
+
+    def test_head_refs_heads_prefix_resolves_local_branch(self):
+        self._head_branch("feat-h")
+        self.assert_allow(self.bash("gh pr create --head refs/heads/feat-h --title t --body b"))
+
+    def test_head_full_sha_resolves_to_that_commit(self):
+        self._head_branch("feat-s")
+        sha = self.rev("feat-s")
+        self.assert_allow(self.bash(f"gh pr create --head {sha} --title t --body b"))
+        self.assert_allow(self.bash(f"gh pr create --head {sha[:12]} --title t --body b"))
+
+    def test_head_bare_name_prefers_local_branch_over_origin(self):
+        self.branch("feat-l")
+        self.commit(self.repo, {"src/app.py": "print('pushed')\n"}, "pushed work")
+        git(self.repo, "push", "-q", "origin", "feat-l")
+        self.commit(self.repo, {"src/app.py": "print('local only')\n"}, "local work")
+        self.record("feat-l")  # the record covers the local tip, not origin/feat-l
+        git(self.repo, "checkout", "-q", "feature")
+        self.assert_allow(self.bash("gh pr create --head feat-l --title t --body b"))
+
+    def test_unresolvable_head_forms_deny_and_name_the_value(self):
+        self.record()
+        for head in ("origin/no-such", "refs/heads/no-such", "0123456789abcdef"):
+            with self.subTest(head=head):
+                reason = self.assert_deny(
+                    self.bash(f"gh pr create --head {head} --title t --body b"),
+                    "cannot resolve the PR head")
+                self.assertIn(f"'{head}'", reason)
+
 
 class ExemptDeltaTest(GateRepoCase):
     """Rows 13-16, 30-31: exempt prose deltas and report-only commits."""

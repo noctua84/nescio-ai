@@ -88,9 +88,12 @@ def _override(req: PrRequest, raw: str | None) -> tuple[str | None, str | None]:
 
 # --- git facts ---------------------------------------------------------------
 def _resolve_head(cwd: str, head: str | None) -> str | None:
+    """Commit the PR head names. A bare branch keeps local-before-origin order;
+    anything else (``origin/x``, ``refs/...``, a sha) goes through ``resolve_ref``."""
     if not head:
         return _rev(cwd, "HEAD")
-    return _rev(cwd, f"refs/heads/{head}") or _rev(cwd, f"refs/remotes/origin/{head}")
+    return (_rev(cwd, f"refs/heads/{head}") or _rev(cwd, f"refs/remotes/origin/{head}")
+            or resolve_ref(cwd, head))
 
 
 def _tree_of(cwd: str, sha: str) -> str | None:
@@ -148,8 +151,8 @@ def _evaluate_head(req: PrRequest, store: Path) -> str | None:
     cwd = req.cwd
     head_sha = _resolve_head(cwd, req.head)
     if not head_sha:
-        return _deny(f"cannot resolve the PR head {req.head or 'HEAD'!r} to a local or "
-                     "origin branch, so there is nothing to look up a verdict for")
+        return _deny(f"cannot resolve the PR head {req.head or 'HEAD'!r} to a branch, "
+                     "remote ref or commit, so there is nothing to look up a verdict for")
     if _pr_exempt(cwd, req, head_sha):
         return None
     tree = _tree_of(cwd, head_sha)
