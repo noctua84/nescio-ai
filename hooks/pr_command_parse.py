@@ -49,8 +49,10 @@ _FALLBACK = _PR_CREATE
 _PULLS_ENDPOINT = re.compile(r"(^|/)pulls/?$")
 # The marker counts only as the first text on a line, or as the start of an inline
 # `--body "..."` / `-b '...'` value (optionally via `$(echo ...)`): never mid-prose.
+# Up to three leading spaces is paragraph text in Markdown; four or more, or a tab,
+# starts an indented code block, which is documentation like a fenced one.
 _OVERRIDE = re.compile(
-    r"""(?:^[ \t]*|(?:--body|-b)(?:=|[ \t]+)["']?(?:\$\([ \t]*(?:echo|printf)[ \t]+["']?)?)"""
+    r"""(?:^ {0,3}|(?:--body|-b)(?:=|[ \t]+)["']?(?:\$\([ \t]*(?:echo|printf)[ \t]+["']?)?)"""
     r"QA-Override:[ \t]*([^\r\n]*)"
 )
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
@@ -139,9 +141,10 @@ def is_candidate(event: dict) -> bool:
 def find_override(text: str | None) -> str | None:
     """Reason from the first ``QA-Override:`` line, or None. May be empty or short.
 
-    Only a line that starts with the marker counts (or an inline ``--body "..."``
-    value that does). A mention inside prose, backticks or a fenced code block is
-    documentation, not an override.
+    Only a line that starts with the marker counts (up to three leading spaces, no
+    tab), or an inline ``--body "..."`` value that does. A mention inside prose,
+    backticks, a fenced code block or an indented code block (four or more leading
+    spaces, or a tab) is documentation, not an override.
     """
     if not text:
         return None
