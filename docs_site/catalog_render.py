@@ -10,7 +10,7 @@ which re-exports everything here so ``gen_catalog.render_agents`` and friends
 keep working.
 
 Why this is not in ``gen_catalog.py``: that file was 679 lines against the
-400-line module tripwire. Moving only the tables left it at ~533, so the
+module tripwire (400 lines at the time). Moving only the tables left it at ~533, so the
 rendering moved too.
 
 Stdlib only, like its siblings. Both imports below are top-level on purpose --

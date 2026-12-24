@@ -52,8 +52,9 @@ from pathlib import Path
 
 # A convention, not an empirical defect threshold: roughly "a file that stops
 # fitting in one comfortable read or one reviewable diff". It is a prompt to
-# ask the three questions in the `modular-design` skill, nothing more.
-DEFAULT_TRIPWIRE = 400
+# ask the three questions in the `modular-design` skill, nothing more. Raised
+# from 400: that bar flagged too many cohesive files no cohesion test would split.
+DEFAULT_TRIPWIRE = 600
 
 # Test files get a higher bar. Each test case is independent of its siblings --
 # a 1,200-line test file is sixty twenty-line cases sharing a fixture, not 1,200

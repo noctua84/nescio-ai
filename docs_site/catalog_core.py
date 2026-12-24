@@ -11,15 +11,15 @@ count-guard (``check_count``).
 
 Why this is not in ``gen_catalog.py``
 --------------------------------------
-``gen_catalog.py`` was 732 lines against this repo's 400-line module
-tripwire, and the new Commands/Theme/Lifecycle renderers (``gen_commands.py``,
+``gen_catalog.py`` was 732 lines against the module tripwire (400
+lines at the time), and the new Commands/Theme/Lifecycle renderers (``gen_commands.py``,
 ``gen_theme.py``, ``gen_lifecycle.py``) all need these primitives while
 ``gen_catalog.build_pages`` needs to call back into *them* -- importing in
 both directions would be a cycle. Pulling the shared primitives one module
 lower breaks the cycle and shrinks ``gen_catalog.py`` (732 -> 672 lines). A
 later split moved the grouping tables into ``catalog_groups.py`` and the
 agent/skill rendering into ``catalog_render.py``, bringing it under the
-400-line tripwire.
+tripwire (400 lines at the time).
 
 Stdlib only. This is *this module's own* constraint, not a claim about the
 rest of ``docs_site/`` -- ``gen_theme.py`` now reads ``scripts/_crew_common``

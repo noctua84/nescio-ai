@@ -459,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
         "--tripwire",
         type=int,
         default=None,
-        help="override the tripwire (default: parsed from CLAUDE.md, else 400)",
+        help="override the tripwire (default: parsed from CLAUDE.md, else 600)",
     )
     parser.add_argument(
         "--test-tripwire",

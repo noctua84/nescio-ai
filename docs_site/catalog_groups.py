@@ -8,7 +8,7 @@ and ``brand/``.
 
 Kept separate from the renderers so the grouping rationale below and the
 tables themselves change for editorial reasons without touching page-building
-code, and so neither file crosses the 400-line module tripwire. No imports
+code, and so neither file crosses the module tripwire (400 lines at the time). No imports
 beyond ``from __future__ import annotations``: nothing here needs the
 top-level-import care the MkDocs hook loader demands elsewhere (see the comment
 in ``gen_catalog.py``).

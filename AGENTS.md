@@ -42,7 +42,7 @@ Claude Code's dispatch model.
   run `python scripts/render_tiers.py`. A hand edit reds the required `tests` job;
   the project hook that blocks it inside Claude Code (`scripts/tier_hook.py`) does
   not run under other harnesses.
-- Module tripwire: files over 400 lines are checked by `scripts/module_scan.py`;
+- Module tripwire: files over 600 lines are checked by `scripts/module_scan.py`;
   see `CONTRIBUTING.md`'s "module gate" section for what clears it.
 
 ## Two hard boundaries

@@ -71,7 +71,7 @@ from pathlib import Path
 # Item/Catalog model, the source-link helper, ITEM_HEADING_RE and
 # check_count) now live in catalog_core.py, one module lower, to break a
 # would-be import cycle with the new gen_commands/gen_theme/gen_lifecycle
-# renderers and to bring this file back under the 400-line module tripwire.
+# renderers and to bring this file back under the module tripwire (400 lines at the time).
 # Re-exported here so test_gen_catalog.py, test_site_content.py and brand/
 # keep importing them from gen_catalog unchanged.
 #
@@ -114,7 +114,7 @@ import gen_theme
 
 # The routing tables and the agent/skill page rendering live in
 # catalog_groups.py and catalog_render.py (split out of this file to bring it
-# back under the 400-line module tripwire). Re-exported here so
+# back under the module tripwire, then 400 lines). Re-exported here so
 # test_gen_catalog.py, test_site_roster.py and brand/ keep using
 # gen_catalog.AGENT_GROUPS, gen_catalog.render_agents and so on.
 #
