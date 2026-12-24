@@ -9,6 +9,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hooks import pr_command_parse as pcp  # noqa: E402
 
@@ -92,6 +93,16 @@ class IsCandidatePositivesTest(unittest.TestCase):
             "/usr/local/bin/gh pr create",
             "gh api repos/o/r/pulls -f head=x -f base=main",
             "gh api -X POST repos/o/r/pulls",
+            "gh pr new --fill",
+            "gh -R o/r pr create",
+            "gh --repo o/r pr new",
+            "gh --repo=o/r pr create",
+            '"gh" pr create',
+            "if gh pr create; then echo ok; fi",
+            'bash -c "gh pr create"',
+            "sh -c 'gh pr create --fill'",
+            "echo x | xargs gh pr create",
+            "timeout -s KILL 30 gh pr create",
         ]:
             with self.subTest(cmd=cmd):
                 self.assertTrue(pcp.is_candidate(_bash(cmd)))
@@ -117,6 +128,8 @@ class IsCandidateNegativesTest(unittest.TestCase):
             "git log --grep pr",
             "ls -la",
             "gh api repos/o/r/issues -f title=t",
+            "gh -R o/r pr view 12",
+            "gh pr newest",
             "",
         ]:
             with self.subTest(cmd=cmd):
@@ -239,6 +252,63 @@ class GhPrCreateTest(_TempDirCase):
             req.head = "y"  # type: ignore[misc]
 
 
+class ShellSyntaxAndBackstopTest(_TempDirCase):
+    def kinds(self, cmd: str) -> list[str]:
+        return [r.kind for r in pcp.parse(_bash(cmd, str(self.root)))]
+
+    def test_pr_new_is_an_alias_of_pr_create(self):
+        req = self.one(_bash("gh pr new --head x --base main --draft", str(self.root)))
+        self.assertEqual((req.kind, req.head, req.base, req.draft),
+                         ("gh_pr_create", "x", "main", True))
+        self.assertEqual(pcp.parse(_bash("gh pr new --help", str(self.root))), [])
+
+    def test_shell_keywords_before_the_command_word(self):
+        for cmd in ["if gh pr create --head x; then echo ok; fi",
+                    "while ! gh pr create --head x; do sleep 1; done",
+                    "true && { gh pr create --head x; }",
+                    "if true; then\n  gh pr create --head x\nfi",
+                    "! gh pr create --head x",
+                    "time gh pr create --head x"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.one(_bash(cmd, str(self.root))).head, "x")
+
+    def test_wrapper_flag_values_are_skipped(self):
+        for cmd in ["nice -n 5 gh pr create --head x",
+                    "env -u FOO gh pr create --head x",
+                    "timeout 30 gh pr create --head x",
+                    "timeout -s KILL 30 gh pr create --head x",
+                    "sudo -u root gh pr create --head x"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.one(_bash(cmd, str(self.root))).head, "x")
+
+    def test_unreadable_shapes_become_unparsed(self):
+        for cmd in ["retry 3 gh pr create --fill",
+                    "xargs gh pr create",
+                    "echo x | xargs gh pr new --fill",
+                    'bash -c "gh pr create --fill"',
+                    "sh -c 'cd sub && gh pr create'",
+                    "strace -f /usr/bin/gh -R o/r pr create",
+                    "weirdwrap C:\\tools\\gh.exe pr create",
+                    "time -f %e gh pr create"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.kinds(cmd), ["unparsed"])
+
+    def test_unparsed_request_carries_tracked_cwd(self):
+        reqs = pcp.parse(_bash("cd sub && xargs gh pr create", str(self.root)))
+        self.assertSamePath(reqs[0].cwd, self.root / "sub")
+
+    def test_text_that_only_mentions_the_command_is_not_a_pr(self):
+        for cmd in ['git commit -m "gh pr create later"',
+                    'grep -rn gh pr create docs/',
+                    "echo gh pr create",
+                    "ls # gh pr create",
+                    'bash -c "echo hi"',
+                    "xargs echo hi",
+                    "gh -R o/r pr view 12"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.kinds(cmd), [])
+
+
 class BodyFileTest(_TempDirCase):
     BODY = "Summary\n\nQA-Override: user said ship it without review\n"
 
@@ -274,6 +344,27 @@ class BodyFileTest(_TempDirCase):
         self.assertTrue(text.startswith("caf\u00e9 \u2014 ok\n"), text)
         self.assertIn("\ufffd", text)
 
+    @unittest.skipUnless(os.name == "nt", "Git Bash path forms only matter on Windows")
+    def test_git_bash_tmp_and_drive_paths_on_windows(self):
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as d:
+            name = Path(d).name
+            (Path(d) / "b.md").write_text("tmp body", encoding="utf-8")
+            posix_tmp = "/tmp/" + name + "/b.md"
+            self.assertEqual(
+                self.one(_bash(f"gh pr create -F {posix_tmp}", str(self.root))).body_file_text,
+                "tmp body")
+            drive = Path(d).drive[0].lower()
+            via_drive = f"/{drive}/" + Path(d).as_posix().split(":/", 1)[1] + "/b.md"
+            self.assertEqual(
+                self.one(_bash(f"gh pr create -F {via_drive}", str(self.root))).body_file_text,
+                "tmp body")
+
+    @unittest.skipUnless(os.name == "nt", "Git Bash path forms only matter on Windows")
+    def test_missing_git_bash_tmp_file_is_unreadable_not_c_tmp(self):
+        req = self.one(_bash("gh pr create -F /tmp/definitely-not-here-4821/b.md",
+                             str(self.root)))
+        self.assertIsNone(req.body_file_text)
+
     def test_stdin_or_unreadable_body_file_leaves_no_text(self):
         for flag in ["-F -", "--body-file missing.md", "--body-file sub"]:
             with self.subTest(flag=flag):
@@ -300,8 +391,21 @@ class CwdTrackingBashTest(_TempDirCase):
         self.assertSamePath(req.cwd, self.root / "sub" / "deeper")
 
     def test_cd_home(self):
-        req = self.one(_bash("cd ~/github/x && gh pr create", str(self.root)))
-        self.assertSamePath(req.cwd, os.path.join(os.path.expanduser("~"), "github", "x"))
+        home = self.root / "home"
+        (home / "github" / "x").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+            req = self.one(_bash("cd ~/github/x && gh pr create", str(self.root)))
+        self.assertSamePath(req.cwd, home / "github" / "x")
+
+    def test_cd_into_a_missing_directory_keeps_the_previous_cwd(self):
+        for cmd in ["cd nope; gh pr create",
+                    "cd sub; cd nope; gh pr create",
+                    f'cd "{self.root.as_posix()}/nope"; gh pr create',
+                    "cd sub/body.md; gh pr create"]:
+            (self.root / "sub" / "body.md").write_text("x", encoding="utf-8")
+            with self.subTest(cmd=cmd):
+                expected = self.root / "sub" if cmd.startswith("cd sub;") else self.root
+                self.assertSamePath(self.one(_bash(cmd, str(self.root))).cwd, expected)
 
     def test_msys_drive_path(self):
         # Git Bash spells C:\Windows as /c/Windows; on Windows it must resolve there.
@@ -573,6 +677,31 @@ class FindOverrideTest(unittest.TestCase):
     def test_no_space_after_colon_and_tab(self):
         self.assertEqual(pcp.find_override("QA-Override:\tuser approved"), "user approved")
         self.assertEqual(pcp.find_override("QA-Override:user approved"), "user approved")
+
+    def test_prose_mentions_are_not_overrides(self):
+        for text in [
+            "The gate denies unless the body has `QA-Override: <reason>` (15+ chars, logged).",
+            "`QA-Override: user said ship it without review`",
+            "Add a line QA-Override: user said ship it without review to bypass.",
+            "- QA-Override: user said ship it without review",
+            "gh pr create --body 'Use `QA-Override: <reason>` (15+ chars)'",
+        ]:
+            with self.subTest(text=text):
+                self.assertIsNone(pcp.find_override(text))
+
+    def test_fenced_blocks_are_documentation(self):
+        for fence in ["```", "~~~", "````"]:
+            text = f"Intro\n{fence}\nQA-Override: user said ship it without review\n{fence}\n"
+            with self.subTest(fence=fence):
+                self.assertIsNone(pcp.find_override(text))
+        text = "```\nQA-Override: inside fence\n```\nQA-Override: real reason after it\n"
+        self.assertEqual(pcp.find_override(text), "real reason after it")
+        # A shorter or different fence does not close the block.
+        self.assertIsNone(pcp.find_override("````\n```\nQA-Override: still fenced\n````"))
+
+    def test_indented_line_start_counts(self):
+        self.assertEqual(pcp.find_override("Summary\n  QA-Override: user approved the skip"),
+                         "user approved the skip")
 
     def test_first_override_wins(self):
         text = "QA-Override: first reason given\nQA-Override: second reason given"
