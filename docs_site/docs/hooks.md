@@ -186,7 +186,9 @@ for the head tree. The gate allows the PR when any of these holds:
 - **An explicit override.** The command, its `--body-file`, or the MCP body
   contains `QA-Override: <reason>` with a reason of at least 15 characters. It
   counts only at the start of a line, or right after `--body` / `-b`, and not
-  inside a code fence or backticks. A reason that starts with a placeholder such
+  inside a code fence or backticks. A line-start override counts only with at
+  most 3 leading spaces and no tab; deeper indentation is a Markdown indented
+  code block and is documentation, like a fence. A reason that starts with a placeholder such
   as `<reason>` does not count.
 
 A `FAIL` verdict denies and names the report. The deny message tells the agent
@@ -197,7 +199,9 @@ words.
 On Windows, a `--body-file` given as a Git Bash path (`/tmp/...`, `/c/...`) is
 translated before it is read. `--base` (on the gate and on the recorder) accepts
 `main`, `origin/main`, `refs/...` and a SHA; the recorder exits 2 when an
-explicit base does not resolve.
+explicit base does not resolve. `--head` resolves the same way: a bare name
+checks the local branch first, then `origin`; `origin/x`, `refs/...` and a SHA
+also work. A head that does not resolve denies, naming the value.
 
 ### Overrides are logged and surfaced
 
@@ -238,7 +242,10 @@ Known gaps in the command parser:
 - `$(gh pr create)` inside double quotes is not recognised.
 - `cd x | gh pr create` and `cd x & gh pr create` are not tracked for the
   working directory.
-- `--head` is accepted only as a bare branch name.
+- The inline `--body '…QA-Override: …'` form is matched anywhere on a line, so
+  it can still count when quoted inside an indented code block of a PR body.
+- Only the first `QA-Override:` line is considered. A placeholder line before a
+  real one denies, which fails safe.
 - A rare false deny: `bash -c "git commit -m 'gh pr create'"` is read as a PR
   command.
 
