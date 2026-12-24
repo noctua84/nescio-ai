@@ -3,7 +3,7 @@
 
 The reviewer agent writes a report under ``docs/reports/`` and then runs::
 
-    python "$HOME/.claude/scripts/record_qa_verdict.py" --report <path> [--base <name>]
+    python "$HOME/.claude/scripts/record_qa_verdict.py" --report <path> [--base <ref>]
 
 from the audited checkout. The report's Commit, Tree and Verdict are checked
 against ``HEAD``, ``HEAD^{tree}`` and the verdict derived from its findings; on
@@ -11,7 +11,8 @@ agreement an untracked record is written to ``<git-common-dir>/nescio-qa/<tree>.
 which ``hooks/pr_qa_gate.py`` reads before it lets a PR open.
 
 Exit codes: 0 recorded; 1 fixable mismatch (the one-line reason says what to fix);
-2 usage error or not a git repository. Re-running on the same report is idempotent.
+2 usage error (including a --base that resolves to nothing) or not a git repository.
+Re-running on the same report is idempotent.
 """
 
 from __future__ import annotations
@@ -117,7 +118,8 @@ def _summary_warning(text: str, counts: dict[str, dict[str, int]]) -> str | None
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Record a QA verdict for the current git tree.")
     ap.add_argument("--report", required=True, help="path to the reviewer report (markdown)")
-    ap.add_argument("--base", help="base branch name (default: the remote default branch)")
+    ap.add_argument("--base", help="base: branch, origin/<branch>, full ref or sha "
+                    "(default: the remote default branch)")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # titles may hold characters the console lacks
         stream.reconfigure(errors="replace")
@@ -132,6 +134,15 @@ def main(argv: list[str] | None = None) -> int:
     if store_path is None:
         print("error: cannot locate the git common dir", file=sys.stderr)
         return 2
+
+    base_sha = None
+    if args.base:
+        base_sha = store.resolve_ref(".", args.base)
+        if not base_sha:
+            print(f"error: --base {args.base!r} does not resolve to a commit; pass a branch "
+                  "(main), a remote branch (origin/main), a full ref or a sha, or omit "
+                  "--base to use the remote default branch", file=sys.stderr)
+            return 2
 
     report = Path(args.report).expanduser().resolve()
     try:
@@ -161,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(f"report Verdict {verdict} differs from the verdict derived from its "
                      f"findings ({derived}); fix the verdict, not the findings")
 
-    base = (store.resolve_ref(".", args.base) if args.base else None) or store.default_base(".")
+    base = base_sha or store.default_base(".")
     try:
         overlap, note = _dirty_overlap(base)
     except _GitError as exc:

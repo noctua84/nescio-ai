@@ -291,10 +291,25 @@ class BaseResolutionTest(RecorderTestBase):
         report = self.report("PASS")
         self.assert_fail(self.run_rec("--report", str(report)), "dirty", "src/a.py")
 
-    def test_unknown_base_falls_back_to_default(self):
+    def test_unknown_base_is_a_usage_error_not_a_fallback(self):
         report = self.report("PASS")
-        self.assert_fail(self.run_rec("--report", str(report), "--base", "no-such"),
+        proc = self.run_rec("--report", str(report), "--base", "no-such")
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("--base 'no-such'", proc.stderr)
+        self.assertFalse(self.store_path.exists() and any(self.store_path.glob("*.json")))
+
+    def test_remote_qualified_base_resolves(self):
+        # origin/stack sits on main: src/a.py is in the change, so the dirty file overlaps.
+        report = self.report("PASS")
+        self.assert_fail(self.run_rec("--report", str(report), "--base", "origin/stack"),
                          "dirty", "src/a.py")
+
+    def test_full_ref_and_sha_base_resolve(self):
+        report = self.report("PASS")
+        for base in ("refs/heads/stack", self.head):  # both sit on HEAD: no overlap
+            with self.subTest(base=base):
+                self.assert_recorded(self.run_rec("--report", str(report), "--base", base),
+                                     "PASS")
 
 
 class FailExitTest(RecorderTestBase):

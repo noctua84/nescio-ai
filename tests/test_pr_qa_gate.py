@@ -247,7 +247,7 @@ class OtherShapesTest(GateRepoCase):
         plain = self.tmp / "plain"
         plain.mkdir()
         with mock.patch.dict("os.environ", {"GIT_CEILING_DIRECTORIES": self.tmp.as_posix()}):
-            self.assertIsNone(gate.store_dir(plain), "fixture dir is inside a repo")
+            self.assertEqual(gate.locate_store(plain), (None, None), "fixture dir is inside a repo")
             err = self.assert_allow(self.bash("gh pr create --title t --body b", cwd=plain))
         self.assertIn("not in a git repo", err)
 
@@ -261,6 +261,34 @@ class OtherShapesTest(GateRepoCase):
             self.assert_allow(self.bash(cmd, cwd=plain))
         append.assert_not_called()
         self.assertEqual(list(self.tmp.rglob("overrides.log")), [])
+
+    def test_git_error_on_cwd_denies_instead_of_allowing(self):
+        for cause in ("git timed out after 3s",
+                      "fatal: detected dubious ownership in repository at 'x'"):
+            with self.subTest(cause=cause), mock.patch.object(
+                    gate, "locate_store", return_value=(None, cause)):
+                reason = self.assert_deny(self.bash("gh pr create --title t --body b"),
+                                          "could not determine whether")
+                self.assertIn(cause, reason)
+                self.assertIn(str(self.repo), reason)
+
+    def test_missing_cwd_denies(self):
+        gone = self.tmp / "no-such-dir"
+        reason = self.assert_deny(self.bash("gh pr create --title t --body b", cwd=gone),
+                                  "could not determine whether")
+        self.assertIn("not a directory", reason)
+
+    def test_git_timeout_denies_via_real_run(self):
+        boom = subprocess.TimeoutExpired(cmd="git", timeout=3)
+        with mock.patch("subprocess.run", side_effect=boom):
+            self.assert_deny(self.bash("gh pr create --title t --body b"),
+                             "could not determine whether", "timed out")
+
+    def test_git_error_with_valid_override_allows_and_notes_no_log(self):
+        cmd = 'gh pr create --title t --body "QA-Override: user said ship it right now"'
+        with mock.patch.object(gate, "locate_store", return_value=(None, "git timed out")):
+            err = self.assert_allow(self.bash(cmd))
+        self.assertIn("not logged", err)
 
     def test_row24_gh_api_pulls_post_is_gated_like_pr_create(self):
         self.branch("x")

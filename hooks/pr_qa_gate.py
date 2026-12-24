@@ -17,7 +17,8 @@ Failure mode
   internal error fails closed, because ``main`` exits 2, which blocks the call.
 
 Decisions (see ``.sisyphus/plans/post-build-qa.md``): D3 override first, D4
-unresolvable head / missing git denies and a cwd outside a git repo allows,
+unresolvable head / missing git denies and a cwd outside a git repo allows (only
+when git says so: a git error, timeout or missing cwd denies),
 D9 renames are never exempt, D12 exempt paths live in the store.
 
 Contract: stdin is the hook-input JSON. To deny, print one ``hookSpecificOutput``
@@ -35,7 +36,7 @@ from pathlib import Path
 from pr_command_parse import ParseError, PrRequest, find_override, is_candidate, parse
 from qa_verdict_store import (
     _git, _rev, append_override, default_base, is_exempt, read_record, resolve_ref,
-    store_dir, verify_integrity,
+    locate_store, verify_integrity,
 )
 
 MIN_REASON = 15
@@ -181,13 +182,19 @@ def _check(req: PrRequest, raw: str | None) -> str | None:
     if short is not None and not reason:
         return _short_reason(short)
     have_git = shutil.which("git") is not None
-    store = store_dir(req.cwd) if have_git else None
+    store, store_error = locate_store(req.cwd) if have_git else (None, None)
     if reason:  # D3: a valid override allows before any verdict is read
         if store is not None:
             _log_override(req.cwd, store, req, reason)
+        elif store_error:
+            print(f"pr_qa_gate: override allowed but not logged: {store_error}",
+                  file=sys.stderr)
         return None
     if not have_git:
         return _deny("git was not found on PATH, so the verdict cannot be looked up")
+    if store_error:  # D5: only a positive "not a git repository" may allow
+        return _deny(f"could not determine whether {req.cwd} is a git repository: "
+                     f"{store_error}; run the command from the repo or fix git")
     if store is None:
         print(f"pr_qa_gate: {req.cwd} is not in a git repo; not gating this PR",
               file=sys.stderr)

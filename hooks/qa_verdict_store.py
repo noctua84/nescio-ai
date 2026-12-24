@@ -55,33 +55,77 @@ def is_exempt(path: object) -> bool:
 
 
 # --- git helpers ---
-def _git(cwd: object, *args: str) -> str | None:
-    """Run git in ``cwd``; return stripped stdout, or None on any failure."""
+def _run_git(cwd: object, *args: str, env: dict | None = None) -> tuple[int | None, str, str]:
+    """Run git in ``cwd``; ``(returncode, stdout, stderr)``.
+
+    The return code is None when git could not run to completion (not found,
+    timed out); ``stderr`` then holds the cause.
+    """
     try:
         proc = subprocess.run(
             ["git", "-C", str(cwd), *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=_GIT_TIMEOUT, stdin=subprocess.DEVNULL, check=False,
+            timeout=_GIT_TIMEOUT, stdin=subprocess.DEVNULL, check=False, env=env,
         )
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return proc.stdout.strip() if proc.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return None, "", f"git timed out after {_GIT_TIMEOUT}s"
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        return None, "", f"git could not run: {exc}"
+    return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
-def store_dir(cwd: object) -> Path | None:
-    """``<git-common-dir>/nescio-qa`` for the repo containing ``cwd``, or None."""
+def _git(cwd: object, *args: str) -> str | None:
+    """Run git in ``cwd``; return stripped stdout, or None on any failure."""
+    code, out, _err = _run_git(cwd, *args)
+    return out if code == 0 else None
+
+
+def _first_line(text: str, limit: int = 200) -> str:
+    line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    return line if len(line) <= limit else line[:limit - 3] + "..."
+
+
+def locate_store(cwd: object) -> tuple[Path | None, str | None]:
+    """``(store, error)`` for the repo containing ``cwd``; never raises.
+
+    ``(path, None)``: the repo's ``<git-common-dir>/nescio-qa``.
+    ``(None, None)``: git positively says ``cwd`` is not in a git repository.
+    ``(None, cause)``: it could not be determined (missing cwd, git timeout or
+    crash, dubious ownership, ...). A caller that gates must fail closed on this:
+    only the "not a repository" answer may let a command through (D5).
+    """
     try:
-        out = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if not os.path.isdir(str(cwd)):
+            return None, f"{cwd} does not exist or is not a directory"
+        # Force git's English messages: "not a git repository" is matched below.
+        code, out, err = _run_git(
+            cwd, "rev-parse", "--path-format=absolute", "--git-common-dir",
+            env={**os.environ, "LC_ALL": "C", "LANGUAGE": "C"})
+        if code is None:
+            return None, err
+        if code != 0:
+            if "not a git repository" in err.lower():
+                return None, None
+            return None, _first_line(err) or f"git exited with status {code}"
         # git < 2.31 echoes the unknown flag and prints a cwd-relative path.
-        lines = [ln for ln in (out or "").splitlines() if ln.strip() and not ln.startswith("--")]
+        lines = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith("--")]
         if not lines:
-            return None
+            return None, "git printed no git directory"
         common = Path(lines[-1].strip())
         if not common.is_absolute():
             common = Path(os.path.abspath(Path(str(cwd)) / common))
-        return common / "nescio-qa"
-    except Exception:
-        return None
+        return common / "nescio-qa", None
+    except Exception as exc:
+        return None, f"unexpected error: {exc!r}"
+
+
+def store_dir(cwd: object) -> Path | None:
+    """``<git-common-dir>/nescio-qa`` for the repo containing ``cwd``, or None.
+
+    None conflates "not a repository" with "could not tell"; a gate must use
+    :func:`locate_store` to tell them apart.
+    """
+    return locate_store(cwd)[0]
 
 
 def _rev(cwd: object, ref: str) -> str | None:
@@ -89,11 +133,22 @@ def _rev(cwd: object, ref: str) -> str | None:
 
 
 def resolve_ref(cwd: object, name: object) -> str | None:
-    """Commit sha for branch ``name``: origin first, then local."""
+    """Commit sha for ``name``, or None when it names nothing.
+
+    Accepts a bare branch (origin first, then local), a remote-qualified branch
+    (``origin/feat`` -> ``refs/remotes/origin/feat``), a full ref (``refs/...``)
+    and a commit sha (full or abbreviated; a branch of that name wins).
+    """
     name = name.strip() if isinstance(name, str) else ""
-    if not name:
+    if not name or name.startswith("-"):
         return None
-    return _rev(cwd, f"refs/remotes/origin/{name}") or _rev(cwd, f"refs/heads/{name}")
+    if name.startswith("refs/"):
+        return _rev(cwd, name)
+    found = (_rev(cwd, f"refs/remotes/origin/{name}") or _rev(cwd, f"refs/heads/{name}")
+             or (_rev(cwd, f"refs/remotes/{name}") if "/" in name else None))
+    if found or not _TREE_RE.match(name):
+        return found
+    return _rev(cwd, name)
 
 
 def default_base(cwd: object) -> str | None:

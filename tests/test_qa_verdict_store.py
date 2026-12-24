@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hooks import qa_verdict_store as store  # noqa: E402
 
@@ -474,6 +475,89 @@ class GitHelpersTest(unittest.TestCase):
         self.assertIsNone(store.resolve_ref(repo, "nope"))
         self.assertIsNone(store.resolve_ref(repo, ""))
         self.assertIsNone(store.resolve_ref(repo, None))
+
+    def test_resolve_ref_accepts_remote_qualified_full_ref_and_sha(self):
+        repo = _init_repo(self.root / "repo")
+        first = _git(repo, "rev-parse", "HEAD")
+        (repo / "b.txt").write_text("b\n", encoding="utf-8")
+        _git(repo, "add", "b.txt")
+        _git(repo, "commit", "-m", "second")
+        second = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "update-ref", "refs/remotes/origin/feat-a", first)
+        _git(repo, "update-ref", "refs/remotes/upstream/feat-a", second)
+        _git(repo, "branch", "x", second)
+        self.assertEqual(store.resolve_ref(repo, "origin/feat-a"), first)
+        self.assertEqual(store.resolve_ref(repo, "upstream/feat-a"), second)
+        self.assertEqual(store.resolve_ref(repo, "refs/remotes/origin/feat-a"), first)
+        self.assertEqual(store.resolve_ref(repo, "refs/heads/x"), second)
+        self.assertEqual(store.resolve_ref(repo, first), first)
+        self.assertEqual(store.resolve_ref(repo, second[:10]), second)
+        self.assertIsNone(store.resolve_ref(repo, "origin/nope"))
+        self.assertIsNone(store.resolve_ref(repo, "refs/heads/nope"))
+        self.assertIsNone(store.resolve_ref(repo, "--all"))
+
+    def test_resolve_ref_bare_branch_beats_sha_shaped_name(self):
+        repo = _init_repo(self.root / "repo")
+        first = _git(repo, "rev-parse", "HEAD")
+        (repo / "b.txt").write_text("b\n", encoding="utf-8")
+        _git(repo, "add", "b.txt")
+        _git(repo, "commit", "-m", "second")
+        second = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "branch", "cafe", second)
+        self.assertEqual(store.resolve_ref(repo, "cafe"), second)
+        self.assertEqual(store.resolve_ref(repo, first), first)
+
+    def test_locate_store_not_a_repo_is_none_without_error(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertEqual(store.locate_store(plain), (None, None))
+
+    def test_locate_store_in_a_repo_has_no_error(self):
+        repo = _init_repo(self.root / "repo")
+        path, err = store.locate_store(repo)
+        self.assertIsNone(err)
+        self.assertEqual(path.resolve(), (repo / ".git" / "nescio-qa").resolve())
+
+    def test_locate_store_missing_or_non_directory_cwd_is_an_error(self):
+        afile = self.root / "afile"
+        afile.write_text("x", encoding="utf-8")
+        for cwd in (self.root / "does-not-exist", afile):
+            with self.subTest(cwd=cwd):
+                path, err = store.locate_store(cwd)
+                self.assertIsNone(path)
+                self.assertIn("not a directory", err)
+
+    def test_locate_store_git_failures_are_errors_not_not_a_repo(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        cases = {
+            "timeout": (None, "", "git timed out after 3s"),
+            "dubious": (128, "", "fatal: detected dubious ownership in repository at 'x'\n"
+                                 "To add an exception for this directory, call: git config"),
+            "crash": (134, "", ""),
+            "empty": (0, "", ""),
+        }
+        for name, result in cases.items():
+            with self.subTest(case=name), mock.patch.object(store, "_run_git",
+                                                            return_value=result):
+                path, err = store.locate_store(plain)
+                self.assertIsNone(path)
+                self.assertTrue(err, "an error cause must be given")
+        with mock.patch.object(store, "_run_git", return_value=cases["dubious"]):
+            self.assertIn("dubious ownership", store.locate_store(plain)[1])
+            self.assertNotIn("\n", store.locate_store(plain)[1])
+
+    def test_locate_store_git_not_runnable_is_an_error(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        with mock.patch.object(store.subprocess, "run", side_effect=OSError("no git")):
+            path, err = store.locate_store(plain)
+        self.assertIsNone(path)
+        self.assertIn("could not run", err)
+
+    def test_store_dir_stays_total_on_errors(self):
+        with mock.patch.object(store, "_run_git", return_value=(None, "", "timed out")):
+            self.assertIsNone(store.store_dir(self.root))
 
     def test_default_base_order(self):
         repo = _init_repo(self.root / "repo")
