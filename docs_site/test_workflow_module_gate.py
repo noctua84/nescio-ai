@@ -243,6 +243,28 @@ class CodeIsStillGatedTest(unittest.TestCase):
         self.assertNotIn("--exclude 'memory/**'", run)
         self.assertNotIn("--exclude 'docs/reports/**'", run)
 
+    def test_generated_review_cores_are_excluded_by_exact_path(self):
+        """Both copies of the generated core are output, not modules.
+
+        The template and the generator are the module and stay gated, as does
+        any hand-written workflow beside the mirror.
+        """
+        pats = _workflow_excludes()
+        for rel in (
+            "github-action/claude-review-core.yml",
+            ".github/workflows/claude-review-core.yml",
+        ):
+            self.assertTrue(module_scan.is_excluded(rel, pats), f"{rel} is gated")
+        for rel in (
+            "github-action/claude-review-core.template.yml",
+            "scripts/build_review_core.py",
+            ".github/workflows/tests.yml",
+            ".github/workflows/claude-code-review.yml",
+        ):
+            self.assertFalse(
+                module_scan.is_excluded(rel, pats), f"{rel} should still be gated"
+            )
+
     def test_source_trees_are_not_excluded(self):
         pats = _workflow_excludes()
         for rel in ("scripts/wiki_index.py", "tests/test_wiki_index.py"):

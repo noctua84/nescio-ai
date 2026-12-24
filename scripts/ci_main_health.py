@@ -64,7 +64,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ci_main_health_protocol import (  # noqa: F401
-    BOT_LOGINS,
     CLOSE,
     COMMENT,
     CREATE,
@@ -87,12 +86,6 @@ from ci_main_health_protocol import (  # noqa: F401
     render_change_comment,
     render_create_body,
     render_green_comment,
-    _BARE_REF_RE,
-    _JOB_NAME_RE,
-    _LOGIN_RE,
-    _MARKER_RE,
-    _checked,
-    _facts,
 )
 
 

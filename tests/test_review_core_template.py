@@ -440,6 +440,17 @@ class SnippetSkipConditionsTest(unittest.TestCase):
             with self.subTest(clause=clause):
                 self.assertIn(clause, cond)
 
+    def test_if_skips_fork_prs(self):
+        # Fork PRs get no secrets and a read-only token: the review could
+        # neither authenticate nor publish. The guard must be a top-level
+        # `&&` term, so no `||` elsewhere in the condition can bypass it.
+        doc = _load(SNIPPET)
+        cond = doc["claude-review"]["if"]
+        terms = [t.strip() for t in cond.split("&&")]
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == github.repository", terms)
+        self.assertNotIn("||", cond)
+
     def test_if_does_not_skip_claude_branches(self):
         # Claude Code session PRs must be reviewed; review-learning PRs are
         # already excluded (GITHUB_TOKEN-opened, github-actions[bot] author).
