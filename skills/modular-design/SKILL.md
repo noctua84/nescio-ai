@@ -26,10 +26,10 @@ The rule this skill enforces is not about size. It is:
 
 ## The tripwire
 
-Default **400 physical lines**. A project may override it in its `CLAUDE.md`
+Default **600 physical lines**. A project may override it in its `CLAUDE.md`
 `## Architecture` section (`Module tripwire: 500 lines.`).
 
-400 is a convention, not an empirical defect threshold: it marks "a file that
+600 is a convention, not an empirical defect threshold: it marks "a file that
 stops fitting in one comfortable read or one reviewable diff". It is a prompt to
 look, not a finding.
 

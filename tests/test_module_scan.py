@@ -185,6 +185,23 @@ class TestReportAndExit(ModuleScanTestCase):
             payload["over"], [{"path": "huge.py", "lines": 1200, "tripwire": 400}]
         )
 
+    def test_cli_without_a_tripwire_flag_uses_the_built_in_default(self):
+        """The scan helpers above pass an explicit 400; this is the one path
+        that proves `main` falls back to `DEFAULT_TRIPWIRE` itself."""
+        default = module_scan.DEFAULT_TRIPWIRE
+        _write(self.repo, "at.py", default)
+        _write(self.repo, "over.py", default + 1)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = module_scan.main(["--repo", str(self.repo), "--json"])
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload["tripwire"], default)
+        self.assertEqual(
+            payload["over"],
+            [{"path": "over.py", "lines": default + 1, "tripwire": default}],
+        )
+
     def test_scanned_counts_every_eligible_file_not_just_the_over_ones(self):
         _write(self.repo, "small.py", 10)
         _write(self.repo, "huge.py", 1200)

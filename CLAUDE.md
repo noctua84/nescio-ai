@@ -21,9 +21,10 @@ sensible default — **replace it with your own.**
 
 ## Architecture
 
-This section is optional. This repo declares no shape — the crew follows
-whatever structure is already in the tree. That is the default, and deleting
-this section changes nothing.
+This repo declares no architecture shape — the crew follows whatever structure
+is already in the tree. It does raise the module tripwire to 600 lines:
+
+Module tripwire: 600 lines.
 
 To declare one, replace this text with the shape your project uses and, if you
 want it, a tripwire override:
@@ -32,7 +33,7 @@ want it, a tripwire override:
   The `modular-design` skill defines each one; `layered-api-design` covers the
   layered case in full, and applies *only* when a project declares it here.
 - **Tripwire** — a line such as `Module tripwire: <N> lines.` overrides the
-  400-line default used by `scripts/module_scan.py`. `Test tripwire: <N> lines.`
+  600-line default used by `scripts/module_scan.py`. `Test tripwire: <N> lines.`
   overrides the 800-line bar for test files, and `Module growth: <N> lines.` /
   `Module growth: <P>%.` override how much net growth (default
   min(150 lines, 25%)) an already-over-tripwire file needs before the CI gate

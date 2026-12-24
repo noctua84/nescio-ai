@@ -14,11 +14,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import module_scan  # noqa: E402
+
 SCRIPT = ROOT / "github-action" / "scripts" / "claude-review" / "scrub-staged.sh"
 BASH = shutil.which("bash")
 
@@ -68,7 +72,7 @@ class ScriptShapeTest(unittest.TestCase):
         self.assertEqual(m.group(1), SECRET_RE_LITERAL)
 
     def test_under_module_tripwire(self):
-        self.assertLess(len(_script_text().splitlines()), 400)
+        self.assertLess(len(_script_text().splitlines()), module_scan.DEFAULT_TRIPWIRE)
 
 
 @unittest.skipUnless(BASH, "bash is required on PATH")

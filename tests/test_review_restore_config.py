@@ -14,15 +14,19 @@ checked out detached. Skipped unless `bash` and `git` are on PATH.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import module_scan  # noqa: E402
+
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
-SCRIPT = (Path(__file__).resolve().parent.parent / "github-action" / "scripts"
-          / "claude-review" / "restore-trusted-config.sh")
+SCRIPT = ROOT / "github-action" / "scripts" / "claude-review" / "restore-trusted-config.sh"
 
 CONFIG_PATHS = (".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgreprc",
                 "CLAUDE.md", "CLAUDE.local.md", ".husky")
@@ -280,7 +284,7 @@ class ScriptShapeTest(unittest.TestCase):
         self.assertTrue(data.startswith(b"#!/usr/bin/env bash\n"))
         self.assertNotIn(b"\r", data)
         self.assertNotIn(b"${{", data)
-        self.assertLess(data.count(b"\n"), 400)
+        self.assertLess(data.count(b"\n"), module_scan.DEFAULT_TRIPWIRE)
 
     def test_script_does_not_fetch_or_use_a_token(self):
         text = SCRIPT.read_text(encoding="utf-8")

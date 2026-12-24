@@ -160,7 +160,7 @@ class ModuleGateGuardTest(unittest.TestCase):
             _git(repo, "commit", "-m", "chore: initial commit")
             base_sha = _git(repo, "rev-parse", "HEAD")
 
-            (repo / "big.py").write_text("x\n" * 450, encoding="utf-8")
+            (repo / "big.py").write_text("x\n" * (module_scan.DEFAULT_TRIPWIRE + 50), encoding="utf-8")
             _git(repo, "add", "--", "big.py")
             _git(repo, "commit", "-m", "feat: grow big.py")
             head_sha = _git(repo, "rev-parse", "HEAD")

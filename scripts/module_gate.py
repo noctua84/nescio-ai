@@ -48,8 +48,7 @@ Design decisions, each with a failure mode behind it:
 
   * **Test files use a higher tripwire** (`module_scan.is_test_file`,
     `DEFAULT_TEST_TRIPWIRE = 800`): each case is independent, so length there
-    says little about tangled responsibilities. The production default of 400
-    is unchanged.
+    says little about tangled responsibilities.
 
   * **"Before" is the merge base, not the base ref's tip.** The PR's own
     commits are `merge_base..head`; comparing against base's tip would count
@@ -108,9 +107,10 @@ def resolve_tripwire(claude_md: Path) -> int:
 
     Returns `DEFAULT_TRIPWIRE` when the file is missing, has no `##
     Architecture` section, or that section declares no numeric override --
-    including this repo's own case, where the section contains only the
-    literal placeholder `Module tripwire: <N> lines.`. Kept as a thin wrapper
-    over `resolve_config` (the full set of thresholds) for existing callers.
+    including a section that holds only the literal placeholder
+    `Module tripwire: <N> lines.`, which is stripped before parsing. Kept as a
+    thin wrapper over `resolve_config` (the full set of thresholds) for
+    existing callers.
     """
     return resolve_config(claude_md).tripwire
 
@@ -459,13 +459,13 @@ def main(argv: list[str] | None = None) -> int:
         "--tripwire",
         type=int,
         default=None,
-        help="override the tripwire (default: parsed from CLAUDE.md, else 400)",
+        help=f"override the tripwire (default: parsed from CLAUDE.md, else {DEFAULT_TRIPWIRE})",
     )
     parser.add_argument(
         "--test-tripwire",
         type=int,
         default=None,
-        help="override the test-file tripwire (default: parsed from CLAUDE.md, else 800)",
+        help=f"override the test-file tripwire (default: parsed from CLAUDE.md, else {DEFAULT_TEST_TRIPWIRE})",
     )
     parser.add_argument(
         "--growth-lines",

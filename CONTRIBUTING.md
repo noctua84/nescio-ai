@@ -245,7 +245,7 @@ forgot.
 
 `.github/workflows/module-gate.yml` runs `scripts/module_gate.py` on every PR.
 It asks for a verdict when a file your PR **adds lines to** is over the
-module-size tripwire (400 lines by default; 800 for test files; see
+module-size tripwire (600 lines by default; 800 for test files; see
 `## Architecture` above for how a project overrides either) **and** one of
 these holds:
 

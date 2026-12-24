@@ -23,6 +23,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import module_gate  # noqa: E402
+import module_scan  # noqa: E402
+
+# Fixture sizes are relative to the built-in default, so a change to it does
+# not need a sweep through this file.
+OVER = module_scan.DEFAULT_TRIPWIRE + 50
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -93,18 +98,18 @@ class ModuleGateTestCase(unittest.TestCase):
 
 class TestUnacknowledgedHit(ModuleGateTestCase):
     def test_growing_an_over_tripwire_file_with_no_ack_fails(self):
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         head_sha = _commit(self.repo, "feat: grow big.py")
 
         rc, out = _run_gate(self.repo, base=self.base_sha, head=head_sha)
 
         self.assertEqual(rc, 1)
         self.assertIn("big.py", out)
-        self.assertIn("450 lines", out)
+        self.assertIn(f"{OVER} lines", out)
         self.assertIn("Splitting is NOT required", out)
 
     def test_ack_in_commit_message_clears_the_hit(self):
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         head_sha = _commit(
             self.repo,
             "feat: grow big.py\n\nModule-check: big.py — cohesive, one reason to change",
@@ -116,7 +121,7 @@ class TestUnacknowledgedHit(ModuleGateTestCase):
         self.assertIn("big.py", out)
 
     def test_ack_in_ack_file_clears_the_hit(self):
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         head_sha = _commit(self.repo, "feat: grow big.py")
         ack_file = Path(self._tmp.name) / "pr-body.txt"
         ack_file.write_text(
@@ -131,7 +136,7 @@ class TestUnacknowledgedHit(ModuleGateTestCase):
         self.assertEqual(rc, 0)
 
     def test_ack_for_a_different_path_does_not_satisfy_the_hit(self):
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         head_sha = _commit(
             self.repo,
             "feat: grow big.py\n\nModule-check: other.py — cohesive, one reason",
@@ -143,7 +148,7 @@ class TestUnacknowledgedHit(ModuleGateTestCase):
         self.assertIn("big.py", out)
 
     def test_ack_with_empty_free_text_does_not_satisfy_the_hit(self):
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         head_sha = _commit(
             self.repo,
             "feat: grow big.py\n\nModule-check: big.py —    \n",
@@ -156,11 +161,11 @@ class TestUnacknowledgedHit(ModuleGateTestCase):
 
 class TestNotAHit(ModuleGateTestCase):
     def test_shrinking_an_over_tripwire_file_is_not_a_hit(self):
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         _commit(self.repo, "feat: add big.py")
         mid_sha = _git(self.repo, "rev-parse", "HEAD")
 
-        _write(self.repo, "big.py", 420)  # still over tripwire, but shrank
+        _write(self.repo, "big.py", module_scan.DEFAULT_TRIPWIRE + 20)  # still over tripwire, but shrank
         head_sha = _commit(self.repo, "refactor: trim big.py")
 
         rc, out = _run_gate(self.repo, base=mid_sha, head=head_sha)
@@ -169,7 +174,7 @@ class TestNotAHit(ModuleGateTestCase):
         self.assertNotIn("FAIL", out)
 
     def test_a_new_file_created_over_the_tripwire_is_a_hit(self):
-        _write(self.repo, "brand_new.py", 500)
+        _write(self.repo, "brand_new.py", module_scan.DEFAULT_TRIPWIRE + 100)
         head_sha = _commit(self.repo, "feat: add brand_new.py")
 
         rc, out = _run_gate(self.repo, base=self.base_sha, head=head_sha)
@@ -191,7 +196,7 @@ class TestNotAHit(ModuleGateTestCase):
         self.assertNotIn("FAIL", out)
 
     def test_an_excluded_path_over_the_tripwire_and_grown_is_not_a_hit(self):
-        _write(self.repo, "excluded.py", 450)
+        _write(self.repo, "excluded.py", OVER)
         head_sha = _commit(self.repo, "feat: grow excluded.py")
 
         rc, out = _run_gate(
@@ -215,14 +220,15 @@ class TestTripwireOverride(ModuleGateTestCase):
             self.repo, base=self.base_sha, head=head_sha, tripwire=100
         )
 
-        self.assertEqual(rc_default, 0)  # under the 400 default
+        self.assertEqual(rc_default, 0)  # under the default
         self.assertEqual(rc_override, 1)  # over the 100 override
 
     def test_tripwire_parsed_from_claude_md_architecture_section(self):
+        declared = module_scan.DEFAULT_TRIPWIRE + 100
         claude_md = (
             "# Project\n\n"
             "## Architecture\n\n"
-            "Module tripwire: 500 lines.\n\n"
+            f"Module tripwire: {declared} lines.\n\n"
             "## Git / PRs\n\nbranch for changes\n"
         )
         (self.repo / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
@@ -230,22 +236,22 @@ class TestTripwireOverride(ModuleGateTestCase):
         _commit(self.repo, "docs: declare tripwire")
         base_sha = _git(self.repo, "rev-parse", "HEAD")
 
-        _write(self.repo, "file.py", 450)  # over 400, under the declared 500
+        _write(self.repo, "file.py", OVER)  # over the default, under the declared
         head_sha = _commit(self.repo, "feat: add file.py")
 
         rc, _out = _run_gate(self.repo, base=base_sha, head=head_sha)
 
         self.assertEqual(rc, 0)
 
-    def test_literal_placeholder_tripwire_falls_back_to_400_without_raising(self):
+    def test_literal_placeholder_tripwire_falls_back_to_default_without_raising(self):
         """This repo's real CLAUDE.md contains `Module tripwire: <N> lines.` as
         documentation of the syntax, not a real override. Parsing it must not
-        raise and must fall back to the 400 default."""
+        raise and must fall back to the built-in default."""
         claude_md = (
             "# Project\n\n"
             "## Architecture\n\n"
             "- **Tripwire** -- a line such as `Module tripwire: <N> lines.` "
-            "overrides the 400-line default.\n\n"
+            f"overrides the {module_scan.DEFAULT_TRIPWIRE}-line default.\n\n"
             "## Git / PRs\n\nbranch for changes\n"
         )
         (self.repo / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
@@ -253,23 +259,23 @@ class TestTripwireOverride(ModuleGateTestCase):
         _commit(self.repo, "docs: placeholder only")
         base_sha = _git(self.repo, "rev-parse", "HEAD")
 
-        _write(self.repo, "file.py", 450)
+        _write(self.repo, "file.py", OVER)
         head_sha = _commit(self.repo, "feat: add file.py")
 
         rc, _out = _run_gate(self.repo, base=base_sha, head=head_sha)
 
-        self.assertEqual(rc, 1)  # 450 > fallback 400 -- parsed fine, didn't raise
+        self.assertEqual(rc, 1)  # OVER > fallback default -- parsed fine, didn't raise
 
     def test_resolve_tripwire_directly_on_this_repos_own_claude_md(self):
         """Belt and suspenders: parse the real, tracked CLAUDE.md in this repo
-        and confirm it resolves to the 400 default rather than raising or
+        and confirm it resolves to the 600 override rather than raising or
         picking up a nonsense value from `<N>`."""
-        self.assertEqual(module_gate.resolve_tripwire(ROOT / "CLAUDE.md"), 400)
+        self.assertEqual(module_gate.resolve_tripwire(ROOT / "CLAUDE.md"), 600)
 
 
 class TestAckSeparatorsAndCase(ModuleGateTestCase):
     def _assert_ack_clears(self, ack_line: str) -> None:
-        _write(self.repo, "big.py", 450)
+        _write(self.repo, "big.py", OVER)
         head_sha = _commit(self.repo, f"feat: grow big.py\n\n{ack_line}")
         rc, _out = _run_gate(self.repo, base=self.base_sha, head=head_sha)
         self.assertEqual(rc, 0, f"expected ack line to clear the hit: {ack_line!r}")
