@@ -465,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         "--test-tripwire",
         type=int,
         default=None,
-        help="override the test-file tripwire (default: parsed from CLAUDE.md, else 800)",
+        help=f"override the test-file tripwire (default: parsed from CLAUDE.md, else {DEFAULT_TEST_TRIPWIRE})",
     )
     parser.add_argument(
         "--growth-lines",
