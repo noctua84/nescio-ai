@@ -6,7 +6,8 @@ Minor 1, runner ``cd`` from a recorded repo: a ``cd`` inside a runner string
 or anywhere in a command the parser cannot read, means the PR may open somewhere
 other than the session cwd. The session cwd's PASS verdict must not be borrowed:
 the gate denies with the unknown-cwd reason. A valid PR-fed ``QA-Override:`` still
-allows (unlogged, as for every unknown cwd). A runner with no ``cd`` keeps being
+allows (unlogged, as for every unknown cwd) when it comes from a heredoc on the
+runner segment; a ``--body-file`` inside the runner string is not read. A runner with no ``cd`` keeps being
 evaluated against the session repo.
 
 Minor 2, heredoc terminator sharing a line with ``)"``: ``--body "$(cat <<'EOF'
@@ -134,12 +135,14 @@ class RunnerCdWithOverrideTest(_E2eCase):
                 self.assert_allow(self.bash(cmd, cwd=self.recorded))
         self.assert_nothing_logged()
 
-    def test_absolute_body_file_inside_the_runner_allows_unlogged(self):
+    def test_absolute_body_file_inside_the_runner_is_not_read(self):
+        # The gate does not read inside runner strings, so a --body-file named there
+        # is not a PR-fed override (as an inline --body there is not).
         body = self.repo / "b.md"
         body.write_text(f"Summary\n\nQA-Override: {GOOD}\n", encoding="utf-8", newline="\n")
         cmd = (f"bash -c 'cd ../repo && gh pr create --title t "
                f"--body-file \"{body.as_posix()}\"'")
-        self.assert_allow(self.bash(cmd, cwd=self.recorded))
+        self.assert_unknown_deny(self.bash(cmd, cwd=self.recorded))
         self.assert_nothing_logged()
 
     def test_heredoc_with_a_short_reason_on_the_runner_segment_denies(self):
