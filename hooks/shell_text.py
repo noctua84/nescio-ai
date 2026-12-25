@@ -117,13 +117,21 @@ def take_heredocs(command: str, powershell: bool) -> tuple[str, list[str]]:
         eol = command.find("\n", m.end())
         if eol < 0:
             break
-        delim = re.compile(re.escape(m.group(2)) + r"[\s)\"']*$")
+        word = m.group(2)
+        # The delimiter word at line start, then anything that is not a word character:
+        # bash 5.2 accepts `EOF)" --base main`, closing the substitution while
+        # `--base main` stays part of the command.
+        delim = re.compile(re.escape(word) + r"(?!\w)")
         idx, end = eol + 1, -1
         while idx <= len(command):
             nl = command.find("\n", idx)
             line_end = len(command) if nl < 0 else nl
-            if delim.fullmatch(command[idx:line_end].strip()):
-                end = line_end
+            raw = command[idx:line_end]
+            if delim.match(raw.lstrip()):
+                # Resume right after the delimiter word, not after the whole line: bash
+                # accepts `EOF)"` (with a warning), and the `)"` still closes the
+                # substitution the heredoc sits in.
+                end = idx + len(raw) - len(raw.lstrip()) + len(word)
                 break
             if nl < 0:
                 break

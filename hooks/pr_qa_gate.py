@@ -35,7 +35,8 @@ import sys
 from pathlib import Path
 
 from pr_command_parse import (
-    ParseError, PrRequest, changes_directory, find_override, is_candidate, parse,
+    KIND_UNPARSED, ParseError, PrRequest, changes_directory, find_override, is_candidate,
+    parse,
 )
 from qa_verdict_store import (
     _git, _rev, append_override, default_base, is_exempt, read_record, resolve_ref,
@@ -199,7 +200,10 @@ def _check(req: PrRequest) -> str | None:
     reason, short = _override(req)
     if short is not None and not reason:
         return _short_reason(short)
-    if req.cwd == UNKNOWN_CWD:  # never hand the sentinel to git as a directory
+    # A request the parser could not read (a runner string, a ParseError) that also
+    # changes directory runs somewhere the session cwd does not name: treat it as unknown.
+    unreadable_move = req.kind == KIND_UNPARSED and req.cwd_changed
+    if req.cwd == UNKNOWN_CWD or unreadable_move:  # never hand the sentinel to git
         if reason:
             print("pr_qa_gate: override allowed but not logged: the working directory "
                   "could not be determined", file=sys.stderr)
