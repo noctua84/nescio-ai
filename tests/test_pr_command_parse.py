@@ -407,11 +407,11 @@ class CwdTrackingBashTest(_TempDirCase):
                 expected = self.root / "sub" if cmd.startswith("cd sub;") else self.root
                 self.assertSamePath(self.one(_bash(cmd, str(self.root))).cwd, expected)
 
+    @unittest.skipUnless(os.name == "nt", "MSYS drive paths exist only on Windows")
     def test_msys_drive_path(self):
         # Git Bash spells C:\Windows as /c/Windows; on Windows it must resolve there.
         req = self.one(_bash("cd /c/Windows && gh pr create", str(self.root)))
-        expected = "C:/Windows" if os.name == "nt" else "/c/Windows"
-        self.assertSamePath(req.cwd, expected)
+        self.assertSamePath(req.cwd, "C:/Windows")
 
     def test_bare_cd_makes_the_cwd_unknown(self):
         req = self.one(_bash("cd sub && cd && gh pr create", str(self.root)))
