@@ -228,7 +228,7 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
             cwd = track_dir(cmd, cwd, stack, event_cwd, args, powershell)
         elif cmd in ("gh", "gh.exe"):
             req = _gh(args, at)
-        elif _hides_pr_create(words, idx):
+        elif _expanded_gh(words[idx], args, at) or _hides_pr_create(words, idx):
             # Backstop: the words say a PR is created but the shape was not understood.
             req = PrRequest(KIND_UNPARSED, at)
         elif powershell and prog(words[idx]) not in INERT and has_dir_word(words):
@@ -236,6 +236,25 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
         if req is not None:
             found.append(replace(req, heredoc_text="\n\n".join(fed) or None))
     return [replace(r, cwd_changed=True) for r in found] if moves else found
+
+
+# A shell expansion inside a word: `${x}`, `$(...)`, `$x`, a backtick pair, a lone `$`.
+_EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$\w+|`[^`]*`|\$|`")
+
+
+def _expanded_gh(word: str, args: list[str], cwd: str) -> bool:
+    """True when the command word carries an expansion and could run ``gh`` (``${x}gh``,
+    ``"$x"gh`` once the quotes are read, ``gh$x``) and the words after it are a PR
+    creation. Nothing is evaluated: bash runs ``gh`` when ``x`` is empty. Generous on
+    purpose: a false positive only denies."""
+    low = PurePosixPath(word.replace("\\", "/")).name.lower()
+    if "$" not in low and "`" not in low:
+        return False
+    rest = _EXPANSION.sub("", low)
+    ends = ("gh", "gh.exe")
+    if not (low.endswith(ends) or rest.endswith(ends)):
+        return False
+    return _gh(args, cwd) is not None
 
 
 def _hides_pr_create(words: list[str], idx: int) -> bool:

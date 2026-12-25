@@ -14,9 +14,12 @@ Failure mode
   is one regex search. Nothing else runs: no parse, no git, no subprocess.
 * **Once a command is a candidate** (the prefilter matched a PR creation, decision D5):
   any parser failure, ``ParseError`` or not, fails closed. It becomes an ``unparsed``
-  request that denies unless a valid override applies, with a stderr note naming a
-  non-``ParseError`` exception. Any later internal error also fails closed, because
-  ``main`` exits 2, which blocks the call.
+  request, checked against the HEAD verdict of the session cwd: it allows only with a
+  recorded PASS there or a valid override, and otherwise denies. It denies outright
+  when the command also changes directory. A non-``ParseError`` exception adds a
+  stderr note. Any later internal error also fails closed, because ``main`` exits 2,
+  which blocks the call. A command word with an expansion that may run ``gh`` before
+  PR words (``${x}gh pr create``, ``"$x"gh pr create``) is also an ``unparsed`` request.
 
 Decisions (see ``.sisyphus/plans/post-build-qa.md``): D3 override first, D4
 unresolvable head / missing git denies and a cwd outside a git repo allows (only
