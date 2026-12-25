@@ -235,6 +235,7 @@ unseen.
   failure: the gate treats it as an unparsed PR request. Every git failure other than "not a git repository" also
   denies with a reason: a timeout, dubious ownership, a missing working
   directory, a missing `git` binary or any other error.
+- **Expansion in the command word:** `${x}gh pr create` and `"$x"gh pr create` run `gh` when `x` is empty. The gate does not evaluate the expansion; it treats the command as an unparsed PR request, checked against the session cwd's HEAD verdict (allowed only with a recorded PASS or a valid override).
 
 A `cd` before the PR command is tracked, so the gate checks the repo the command
 will run in. The tracker follows only forms it understands (an allowlist):
