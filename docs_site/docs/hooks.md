@@ -183,12 +183,17 @@ for the head tree. The gate allows the PR when any of these holds:
   delete plus an add) touches only files under `.sisyphus/`, `memory/` or
   `docs/`, with the extensions `.md`, `.mdx`, `.rst`, `.txt`, `.png`, `.jpg` or
   `.svg`.
-- **An explicit override.** The command, its `--body-file`, or the MCP body
-  contains `QA-Override: <reason>` with a reason of at least 15 characters. It
-  counts only at the start of a line, or right after `--body` / `-b`, and not
-  inside a code fence or backticks. A line-start override counts only with at
-  most 3 leading spaces and no tab; deeper indentation is a Markdown indented
-  code block and is documentation, like a fence. A reason that starts with a placeholder such
+- **An explicit override.** The command, the value of `--body` / `-b` (or the
+  `body=` field of `gh api`), its `--body-file`, or the MCP body contains
+  `QA-Override: <reason>` with a reason of at least 15 characters. It counts
+  only as the first text on a line, with at most 3 leading spaces and no tab,
+  and not inside a code fence or backticks; deeper indentation is a Markdown
+  indented code block and is documentation, like a fence. An inline
+  `--body "QA-Override: …"` is read from the parsed argument, so flags after
+  it (`--title "…"`) never become part of the reason, and a `gh pr create
+  --body '…'` example mid-line in a PR body does not count. A body that is
+  exactly `$(echo '…')` or `$(printf '…')` is read as the text it prints;
+  nothing else is evaluated. A reason that starts with a placeholder such
   as `<reason>` does not count.
 
 A `FAIL` verdict denies and names the report. The deny message tells the agent
@@ -221,9 +226,19 @@ unseen.
   directory, a missing `git` binary or any other error.
 
 A `cd` before the PR command is tracked, so the gate checks the repo the command
-will run in. A `cd` inside `( … )` or backticks does not leak out of the
-subshell, and a `cd` into a directory that does not exist keeps the previous
-working directory.
+will run in. Literal paths are followed, and so are `pushd` / `popd` (and
+`Push-Location` / `Pop-Location`) within one command. A `cd` inside `( … )` or
+backticks does not leak out of the subshell, and a `cd` into a directory that
+does not exist keeps the previous working directory.
+
+A directory the command text does not reveal fails closed: `cd "$VAR"`,
+`cd $(…)`, `cd -`, and a `popd` with no matching `pushd` in the same command
+make the working directory unknown, and the gate denies with a reason saying it
+could not tell which repository the command runs in. A later `cd` to an absolute
+literal path resolves it again; a relative one does not. `cd` to a literal path
+first, or run `gh` from the repo directory (`gh -R` does not help). A valid
+`QA-Override:` still allows; it is not logged, because there is no repository to
+log it in.
 
 ### Limitations
 
@@ -242,8 +257,10 @@ Known gaps in the command parser:
 - `$(gh pr create)` inside double quotes is not recognised.
 - `cd x | gh pr create` and `cd x & gh pr create` are not tracked for the
   working directory.
-- The inline `--body '…QA-Override: …'` form is matched anywhere on a line, so
-  it can still count when quoted inside an indented code block of a PR body.
+- Text piped into a shell is not detected: `echo "gh pr create" | bash` and
+  `printf '…' | sh` open a PR without the gate seeing it.
+- An inline override inside a nested-quote substitution, `--body "$(echo "QA-Override: …")"`,
+  is not read (single quotes inside are); the gate then denies for a missing verdict.
 - Only the first `QA-Override:` line is considered. A placeholder line before a
   real one denies, which fails safe.
 - A rare false deny: `bash -c "git commit -m 'gh pr create'"` is read as a PR

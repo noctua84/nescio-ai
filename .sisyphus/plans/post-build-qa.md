@@ -279,7 +279,12 @@ Applied after `validator` returned OKAY and `socrates` returned material objecti
     report is missing or its header does not match the record.
   - **Overrides:** `append_override(store, entry)` appends a JSON line to
     `<store>/overrides.log`. It never raises: on `OSError` it writes to stderr.
-  **Files**: `hooks/qa_verdict_store.py` (new, under 350 lines)
+  **Files**: `hooks/qa_verdict_store.py` (new, under 350 lines; amended 2026-12-25:
+  404 lines in the build, 4 over the 400-line module tripwire. The growth is the
+  fail-closed git handling the first review asked for (`_run_git`, `_first_line`,
+  `locate_store`, a wider `resolve_ref`). Module-gate verdict, recorded in
+  244b72f: cohesive — the verdict store and the git lookups it needs; splitting
+  the git helpers out is noted as a follow-up, not done now)
   **Acceptance criteria**:
   - The module matches the interface above.
   - Every function apart from `parse_findings` is total.
