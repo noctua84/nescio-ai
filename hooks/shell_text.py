@@ -15,7 +15,8 @@ from shell_write_targets import _WRAPPERS  # noqa: E402
 
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][\w-]*)\1")
+# `<<` only when it is not part of a here-string `<<<`, which has no body.
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][\w-]*)\1")
 _PS_HERESTRING = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", re.DOTALL)
 _MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/|$)")
 # Prefilter widening: drop `\<newline>` (bash) and backtick-newline (PowerShell) so a
