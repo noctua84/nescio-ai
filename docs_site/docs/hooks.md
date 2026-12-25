@@ -183,18 +183,20 @@ for the head tree. The gate allows the PR when any of these holds:
   delete plus an add) touches only files under `.sisyphus/`, `memory/` or
   `docs/`, with the extensions `.md`, `.mdx`, `.rst`, `.txt`, `.png`, `.jpg` or
   `.svg`.
-- **An explicit override.** The command, the value of `--body` / `-b` (or the
-  `body=` field of `gh api`), its `--body-file`, or the MCP body contains
-  `QA-Override: <reason>` with a reason of at least 15 characters. It counts
-  only as the first text on a line, with at most 3 leading spaces and no tab,
-  and not inside a code fence or backticks; deeper indentation is a Markdown
-  indented code block and is documentation, like a fence. An inline
-  `--body "QA-Override: …"` is read from the parsed argument, so flags after
-  it (`--title "…"`) never become part of the reason, and a `gh pr create
-  --body '…'` example mid-line in a PR body does not count. A body that is
-  exactly `$(echo '…')` or `$(printf '…')` is read as the text it prints;
-  nothing else is evaluated. A reason that starts with a placeholder such
-  as `<reason>` does not count.
+- **An explicit override.** `QA-Override: <reason>`, with a reason of at least 15
+  characters, in what feeds the PR and nothing else: the parsed value of `--body` /
+  `-b` (or the `body=` field of `gh api`), the `--body-file` text, the MCP body, or a
+  heredoc (PowerShell here-string) attached to the PR command itself, as in
+  `gh pr create --body-file - <<'EOF'` or `--body "$(cat <<'EOF' … EOF)"`. The raw
+  command line is never searched, so a `QA-Override:` in a `git commit -m "…"`, in a
+  heredoc fed to another command, or inside a `bash -c '…'` / `xargs` string is not an
+  override. The marker counts only as the first text on a line, with at most 3 leading
+  spaces and no tab, and not inside a code fence or backticks; deeper indentation is a
+  Markdown indented code block and is documentation, like a fence. The reason is that
+  one line, so flags after the value (`--base main`, `--title "…"`) never pad it, on
+  one line or several. A body that is exactly `$(echo '…')` or `$(printf '…')` is read
+  as the text it prints; nothing else is evaluated. A reason that starts with a
+  placeholder such as `<reason>` does not count.
 
 A `FAIL` verdict denies and names the report. The deny message tells the agent
 to run the reviewer on the exact commit, not to route around the gate, and to
@@ -218,7 +220,10 @@ unseen.
 ### Where it fails open and where it fails closed
 
 - **Open:** only git's own "not a git repository" answer. A working directory
-  outside a git repository is allowed, with a note on stderr.
+  outside a git repository is allowed, with a note on stderr, but only when the
+  command never changes directory. If a `cd` / `pushd` / `Set-Location` / `env -C`
+  appears anywhere in the command (even one the tracker followed to a plain folder),
+  the same PR command is denied as "could not tell which repository".
 - **Closed:** once a command is positively identified as a PR command the gate
   does not guess. Any mention of `gh pr create` or `gh pr new` that cannot be
   parsed is denied. Every git failure other than "not a git repository" also
@@ -226,19 +231,31 @@ unseen.
   directory, a missing `git` binary or any other error.
 
 A `cd` before the PR command is tracked, so the gate checks the repo the command
-will run in. Literal paths are followed, and so are `pushd` / `popd` (and
-`Push-Location` / `Pop-Location`) within one command. A `cd` inside `( … )` or
-backticks does not leak out of the subshell, and a `cd` into a directory that
-does not exist keeps the previous working directory.
+will run in. The tracker follows only forms it understands (an allowlist):
 
-A directory the command text does not reveal fails closed: `cd "$VAR"`,
-`cd $(…)`, `cd -`, a bare `cd` (which goes to the home folder), and a `popd`
-with no matching `pushd` in the same command make the working directory unknown, and the gate denies with a reason saying it
-could not tell which repository the command runs in. A later `cd` to an absolute
-literal path resolves it again; a relative one does not. `cd` to a literal path
-first, or run `gh` from the repo directory (`gh -R` does not help). A valid
-`QA-Override:` still allows; it is not logged, because there is no repository to
-log it in.
+- `cd [-L|-P] <path>` and PowerShell `cd` / `Set-Location` / `sl` / `chdir`
+  `[-Path|-LiteralPath] <path>`, where the path is a literal: no `$`, backtick,
+  `(`, glob character (`*`, `?`, `[`), and `~` only as `~` or `~/…`;
+- `pushd <path>` / `Push-Location <path>` with no other flags, and a bare `popd` /
+  `Pop-Location` that matches a push in the same command.
+
+Inside `( … )` or backticks a `cd` does not leak out of the subshell, and a `cd` into
+a directory that does not exist keeps the previous working directory.
+
+Anything else fails closed, because the command text does not reveal where it goes:
+`cd "$VAR"`, `cd $(…)`, `cd -`, a bare `cd` (the home folder), a glob (`cd rep*`),
+`cd ~-` or `~user`, `pushd -n` / `pushd +1`, a bare `pushd` / `Push-Location`,
+`Push-Location -StackName s`, a `popd` with no matching `pushd`, `env -C` / `--chdir`
+(and `sudo -D`) in front of `gh`, and in PowerShell a computed target
+(`Set-Location (Join-Path …)`) or a directory word that is not the command word
+(`(cd repo)`). The working directory becomes unknown and the gate denies with a
+reason saying it could not tell which repository the command runs in. A later `cd` to
+an absolute literal path resolves it again; a relative one does not. `cd` to a literal
+path first, or run `gh` from the repo directory (`gh -R` does not help). A valid
+`QA-Override:` still allows; it is not logged, because there is no repository to log
+it in. After a `cd` the gate cannot follow, a relative `--body-file` is not read (it
+names no known file), so put the override inline in `--body` or give an absolute
+`--body-file` path.
 
 ### Limitations
 
@@ -261,6 +278,12 @@ Known gaps in the command parser:
   `printf '…' | sh` open a PR without the gate seeing it.
 - An inline override inside a nested-quote substitution, `--body "$(echo "QA-Override: …")"`,
   is not read (single quotes inside are); the gate then denies for a missing verdict.
+- A heredoc counts only when it is attached to the PR command. `cat <<'EOF' | gh pr
+  create --body-file -`, a heredoc written to a file by another command
+  (`cat > body.md <<'EOF'`, then `--body-file body.md`: the file does not exist yet when
+  the gate runs) and a PowerShell here-string assigned to a variable first
+  (`$body = @'…'@`) are not read; the gate denies for a missing verdict. Put the
+  override inline in `--body`, or use `--body-file - <<'EOF'`.
 - Only the first `QA-Override:` line is considered. A placeholder line before a
   real one denies, which fails safe.
 - A rare false deny: `bash -c "git commit -m 'gh pr create'"` is read as a PR
