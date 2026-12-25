@@ -18,7 +18,8 @@ Failure mode
 
 Decisions (see ``.sisyphus/plans/post-build-qa.md``): D3 override first, D4
 unresolvable head / missing git denies and a cwd outside a git repo allows (only
-when git says so: a git error, timeout or missing cwd denies),
+when git says so: a git error, timeout or missing cwd denies, and a command that
+changes directory is never exempted this way),
 D9 renames are never exempt, D12 exempt paths live in the store.
 
 Contract: stdin is the hook-input JSON. To deny, print one ``hookSpecificOutput``
@@ -33,7 +34,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from pr_command_parse import ParseError, PrRequest, find_override, is_candidate, parse
+from pr_command_parse import (
+    ParseError, PrRequest, changes_directory, find_override, is_candidate, parse,
+)
 from qa_verdict_store import (
     _git, _rev, append_override, default_base, is_exempt, read_record, resolve_ref,
     locate_store, verify_integrity,
@@ -73,14 +76,15 @@ def _is_placeholder(reason: str) -> bool:
     return _PLACEHOLDER.match(reason.strip(_MARKUP)) is not None
 
 
-def _override(req: PrRequest, raw: str | None) -> tuple[str | None, str | None]:
+def _override(req: PrRequest) -> tuple[str | None, str | None]:
     """``(valid_reason, short_reason)``. Placeholders count as no override.
 
-    Heredoc bodies are blanked by the parser, so the raw command text is searched
-    too, as well as the parsed ``--body`` value, the body file and the MCP body.
+    Read only from what feeds the PR: the parsed ``--body`` value, the body file (and
+    the MCP body), and the heredocs attached to the PR command. Never the raw command
+    line, so a commit message or a ``bash -c`` string is not an override.
     """
-    found = [r for r in (find_override(raw), find_override(req.body_text),
-                         find_override(req.body_file_text))
+    found = [r for r in (find_override(req.body_text), find_override(req.body_file_text),
+                         find_override(req.heredoc_text))
              if r is not None and not _is_placeholder(r)]
     for reason in found:
         if len(reason) >= MIN_REASON:
@@ -182,9 +186,17 @@ def _log_override(cwd: str, store: Path, req: PrRequest, reason: str) -> None:
     })
 
 
-def _check(req: PrRequest, raw: str | None) -> str | None:
+def _unknown_cwd_deny() -> str:
+    return _deny("could not tell which repository this command runs in: it uses `cd`/"
+                 "`pushd` forms the gate cannot follow (a variable, a glob, `cd -`, a bare "
+                 "`cd`, `popd` with no `pushd`, `env -C`...) or ends in a folder that is "
+                 "not a git repository (`gh -R` does not help). `cd` to a literal path "
+                 "first, or run `gh` from the repo directory")
+
+
+def _check(req: PrRequest) -> str | None:
     """Deny reason for one positively identified PR request, or None to allow."""
-    reason, short = _override(req, raw)
+    reason, short = _override(req)
     if short is not None and not reason:
         return _short_reason(short)
     if req.cwd == UNKNOWN_CWD:  # never hand the sentinel to git as a directory
@@ -192,10 +204,7 @@ def _check(req: PrRequest, raw: str | None) -> str | None:
             print("pr_qa_gate: override allowed but not logged: the working directory "
                   "could not be determined", file=sys.stderr)
             return None
-        return _deny("could not tell which repository this command runs in: its working "
-                     "directory comes from a variable, `cd -` or a `popd` the gate "
-                     "cannot follow (`gh -R` does not help). `cd` to a literal path "
-                     "first, or run `gh` from the repo directory")
+        return _unknown_cwd_deny()
     have_git = shutil.which("git") is not None
     store, store_error = locate_store(req.cwd) if have_git else (None, None)
     if reason:  # D3: a valid override allows before any verdict is read
@@ -211,6 +220,8 @@ def _check(req: PrRequest, raw: str | None) -> str | None:
         return _deny(f"could not determine whether {req.cwd} is a git repository: "
                      f"{store_error}; run the command from the repo or fix git")
     if store is None:
+        if req.cwd_changed:  # the exemption is for commands that never change directory
+            return _unknown_cwd_deny()
         print(f"pr_qa_gate: {req.cwd} is not in a git repo; not gating this PR",
               file=sys.stderr)
         return None
@@ -233,14 +244,14 @@ def evaluate(event: dict) -> str | None:
     except ParseError:  # D5: a PR creation whose structure could not be read
         cwd = event.get("cwd")
         reqs = [PrRequest(kind="unparsed", cwd=cwd if isinstance(cwd, str) and cwd
-                          else os.getcwd())]
+                          else os.getcwd(),
+                          cwd_changed=changes_directory(_raw_command(event) or ""))]
     except Exception as exc:
         print(f"pr_qa_gate: parser error, not gating: {exc!r}", file=sys.stderr)
         return None
     # From here a PR creation is positively identified: errors propagate (fail closed).
-    raw = _raw_command(event)
     for req in reqs:
-        denied = _check(req, raw)
+        denied = _check(req)
         if denied:
             return denied
     return None

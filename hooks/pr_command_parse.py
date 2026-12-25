@@ -15,23 +15,26 @@ Two entry points:
 
 ``PrRequest.body_file_text`` holds the text of ``--body-file`` for gh, and the
 ``body`` argument for MCP; ``PrRequest.body_text`` holds the value of ``--body`` /
-``-b`` (or the ``body=`` field of ``gh api``), so the gate can run ``find_override``
-on each. A request whose ``cwd`` is ``UNKNOWN_CWD`` runs somewhere the command text
-does not reveal (``cd "$VAR"``, ``cd -``, an untracked ``popd``).
-The only I/O is reading ``--body-file``. Stdlib only.
+``-b`` (or the ``body=`` field of ``gh api``); ``PrRequest.heredoc_text`` holds the
+heredoc / here-string bodies attached to the PR command's own segment (or inside its
+``--body "$(cat <<'EOF' ...)"``). The gate runs ``find_override`` on each of those and
+on nothing else. A request whose ``cwd`` is ``UNKNOWN_CWD`` runs somewhere the command
+text does not reveal: a ``cd`` / ``pushd`` / ``popd`` form the tracker does not follow
+(``cd "$VAR"``, ``cd -``, a glob, ``pushd -n``, ``env -C``). ``cwd_changed`` says the
+command changes directory anywhere. The only I/O is reading ``--body-file``. Stdlib only.
 """
 from __future__ import annotations
 
 import os
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from shell_text import (  # noqa: E402
-    CD_BASH, CD_PS, CONTINUATION, INERT, RUNNERS, SCOPE_CLOSE, SCOPE_OPEN,
-    command_word, join_continuations, mark_scopes, native_path, prog, strip_heredocs,
-    track_dir,
+    CD_BASH, CD_PS, CHDIR_TEXT, CONTINUATION, HEREDOC_MARK, INERT, RUNNERS, SCOPE_CLOSE,
+    SCOPE_OPEN, command_word, has_dir_word, join_continuations, mark_scopes,
+    mentions_chdir, native_path, prog, take_heredocs, track_dir, wrapper_chdir,
 )
 from shell_text import UNKNOWN_CWD  # noqa: E402,F401  (re-exported for callers)
 from shell_write_targets import _split_segments  # noqa: E402
@@ -55,8 +58,9 @@ _MCP_TOOL = re.compile(r"^mcp__.+__create_pull_request$")
 # Decision D5: the only text that justifies ParseError.
 _FALLBACK = _PR_CREATE
 _PULLS_ENDPOINT = re.compile(r"(^|/)pulls/?$")
-# The marker counts only as the first text on a line, never mid-prose. An inline
-# `--body "..."` value is read from the parsed argument, not from the raw command line.
+# The marker counts only as the first text on a line, never mid-prose. It is searched
+# only in what feeds the PR: the parsed `--body` value, the body file, the heredocs
+# attached to the PR command; never the raw command line.
 # Up to three leading spaces is paragraph text in Markdown; four or more, or a tab,
 # starts an indented code block, which is documentation like a fenced one.
 _OVERRIDE = re.compile(r"^ {0,3}QA-Override:[ \t]*([^\r\n]*)")
@@ -95,6 +99,8 @@ class PrRequest:
     body_file_text: str | None = None
     draft: bool = False
     body_text: str | None = None
+    heredoc_text: str | None = None
+    cwd_changed: bool = False
 
 
 def is_candidate(event: dict) -> bool:
@@ -114,9 +120,8 @@ def find_override(text: str | None) -> str | None:
     """Reason from the first ``QA-Override:`` line, or None. May be empty or short.
 
     Only a line that starts with the marker counts (up to three leading spaces, no
-    tab). A mention inside prose, backticks, an inline ``--body "..."`` argument of
-    the raw command, a fenced code block or an indented code block (four or more
-    leading spaces, or a tab) is documentation, not an override.
+    tab). A mention inside prose, backticks, a fenced code block or an indented code
+    block (four or more leading spaces, or a tab) is documentation, not an override.
     """
     if not text:
         return None
@@ -169,9 +174,15 @@ def _mcp_request(args: dict, cwd: str) -> PrRequest:
     )
 
 
+def changes_directory(command: str) -> bool:
+    """Generous, for a command that could not be parsed: does the raw text change
+    directory anywhere (``cd``, ``pushd``, ``Set-Location``, ``env -C``...)?"""
+    return CHDIR_TEXT.search(command) is not None
+
+
 def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
-    text = strip_heredocs(command, powershell)
-    text = join_continuations(text, powershell).replace("\x01", "")
+    text, bodies = take_heredocs(command.replace("\x01", ""), powershell)
+    text = join_continuations(text, powershell)
     if not powershell:
         text = mark_scopes(text)
     segments = _split_segments(text, powershell=powershell)
@@ -179,7 +190,7 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
         if _FALLBACK.search(join_continuations(command, powershell)):
             raise ParseError("unbalanced quotes in a command that creates a PR")
         return []
-    cwd, found = event_cwd, []
+    cwd, found, moves = event_cwd, [], False
     cd_names = CD_PS if powershell else CD_BASH
     stack: list[str] = []  # pushd/popd directory stack of the current scope
     scopes: list[tuple[str, list[str]]] = []  # (cwd, stack) saved at each open paren
@@ -192,6 +203,8 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
             if scopes:  # a stray `)` (a `case` pattern) has nothing to restore
                 cwd, stack = scopes.pop()
             continue
+        fed = [bodies[int(n)] for n in HEREDOC_MARK.findall(seg)]  # heredocs of this command
+        seg = HEREDOC_MARK.sub("", seg)
         try:
             # Read backslashes before ordinary characters as path separators.
             words = shlex.split(re.sub(r"\\(?=[A-Za-z0-9._-])", "/", seg), posix=True)
@@ -204,16 +217,22 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
             continue
         cmd = PurePosixPath(words[idx].replace("\\", "/")).name.lower()
         args = words[idx + 1:]
+        moves = moves or mentions_chdir(words, idx)
+        # `env -C d` / `sudo -D d` run the wrapped command somewhere the tracker never sees.
+        at = UNKNOWN_CWD if wrapper_chdir(words, idx) else cwd
+        req = None
         if cmd in cd_names:
             cwd = track_dir(cmd, cwd, stack, event_cwd, args, powershell)
         elif cmd in ("gh", "gh.exe"):
-            req = _gh(args, cwd)
-            if req is not None:
-                found.append(req)
+            req = _gh(args, at)
         elif _hides_pr_create(words, idx):
             # Backstop: the words say a PR is created but the shape was not understood.
-            found.append(PrRequest(KIND_UNPARSED, cwd))
-    return found
+            req = PrRequest(KIND_UNPARSED, at)
+        elif powershell and prog(words[idx]) not in INERT and has_dir_word(words):
+            cwd = UNKNOWN_CWD  # `(cd repo)`, `{ cd repo }`: not the command word, not followed
+        if req is not None:
+            found.append(replace(req, heredoc_text="\n\n".join(fed) or None))
+    return [replace(r, cwd_changed=True) for r in found] if moves else found
 
 
 def _hides_pr_create(words: list[str], idx: int) -> bool:
@@ -254,8 +273,11 @@ def _gh(args: list[str], cwd: str) -> PrRequest | None:
 def _read_body_file(path: str, cwd: str) -> str | None:
     if path == "-":
         return None
+    path = native_path(os.path.expanduser(path))
+    if cwd == UNKNOWN_CWD and not (os.path.isabs(path) or path.startswith("/")):
+        return None  # a relative path under an unknown cwd names no file
     try:
-        full = os.path.join(cwd, native_path(os.path.expanduser(path)))
+        full = os.path.join(cwd, path)
         with open(full, encoding="utf-8", errors="replace") as fh:
             return fh.read(_BODY_FILE_CAP)
     except (OSError, ValueError):

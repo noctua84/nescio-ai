@@ -1,4 +1,4 @@
-"""Policy-free shell-text helpers for the PR command parser: strip heredocs and
+"""Policy-free shell-text helpers for the PR command parser: take out heredocs and
 here-strings, join line continuations, mark subshell scopes, find the real command
 word past wrappers and shell keywords, and follow ``cd``. Knows nothing about PRs or
 ``gh``; that lives in ``pr_command_parse``. Segment splitting itself lives in
@@ -16,7 +16,7 @@ from shell_write_targets import _WRAPPERS  # noqa: E402
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][\w-]*)\1")
-_PS_HERESTRING = re.compile(r"@(['\"])[ \t]*\r?\n.*?\r?\n\1@", re.DOTALL)
+_PS_HERESTRING = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", re.DOTALL)
 _MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/|$)")
 # Prefilter widening: drop `\<newline>` (bash) and backtick-newline (PowerShell) so a
 # command split over lines still reads as one.
@@ -26,6 +26,9 @@ _NEWLINE = re.compile(r"\r?\n")
 # command first, so user text cannot forge one.
 SCOPE_OPEN = "\x01SCOPE_OPEN"
 SCOPE_CLOSE = "\x01SCOPE_CLOSE"
+# `take_heredocs` leaves `\x01HD<n>\x01` where body n was, so a segment can tell which
+# bodies feed its command. Callers strip `\x01` from the command first.
+HEREDOC_MARK = re.compile("\x01HD(\\d+)\x01")
 
 # Words that may precede the command word at the start of a segment.
 _SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "do", "while", "until",
@@ -57,7 +60,13 @@ _POP = frozenset({"popd", "pop-location"})
 # the text (`cd "$VAR"`, `cd -`, an untracked `popd`). Never a real path: callers must
 # check for it before handing a cwd to git or the filesystem.
 UNKNOWN_CWD = "\x01UNKNOWN_CWD"
-_STACK_ARG = re.compile(r"^[+-]\d+$")
+# A target the shell would expand or compute, so the text does not name the directory.
+_UNREADABLE_TARGET = re.compile(r"[$`(){*?\[]")
+_REDIRECT = re.compile(r"^(?:\d*|&)(?:>>?|<)(.*)$")
+# A directory-changing word inside a string a runner executes (`bash -c 'cd x && …'`).
+CHDIR_TEXT = re.compile(
+    r"(?<![\w.$-])(?:cd|pushd|popd|chdir|sl|set-location|push-location|pop-location)(?![\w.-])"
+    r"|\b(?:env|sudo)\b[^;&|\n]*?\s(?:-C|-D|--chdir)", re.IGNORECASE)
 
 
 def prog(word: str) -> str:
@@ -88,12 +97,18 @@ def command_word(words: list[str]) -> int:
     return i
 
 
-def strip_heredocs(command: str, powershell: bool) -> str:
-    """Blank out heredoc / here-string bodies, which are free text and would
-    otherwise unbalance quotes (an apostrophe in a PR body). A heredoc with no
-    terminator line is left alone."""
+def take_heredocs(command: str, powershell: bool) -> tuple[str, list[str]]:
+    """``(text, bodies)``: blank out heredoc / here-string bodies, which are free text
+    and would otherwise unbalance quotes (an apostrophe in a PR body), and return them.
+    A marker (``HEREDOC_MARK``, index into ``bodies``) sits right after each heredoc
+    operator, so the segment it lands in is the command the body feeds. A heredoc with
+    no terminator line is left alone."""
+    bodies: list[str] = []
     if powershell:
-        return _PS_HERESTRING.sub("''", command)
+        def blank(m: re.Match) -> str:
+            bodies.append(m.group(2))
+            return f"''\x01HD{len(bodies) - 1}\x01"
+        return _PS_HERESTRING.sub(blank, command), bodies
     out, pos = [], 0
     while True:
         m = _HEREDOC.search(command, pos)
@@ -116,10 +131,11 @@ def strip_heredocs(command: str, powershell: bool) -> str:
         if end < 0:
             pos = m.end()
             continue
-        out.append(command[pos:eol])
+        bodies.append(command[eol + 1:idx])
+        out.append(f"{command[pos:m.end()]} \x01HD{len(bodies) - 1}\x01{command[m.end():eol]}")
         pos = end
     out.append(command[pos:])
-    return "".join(out)
+    return "".join(out), bodies
 
 
 def join_continuations(command: str, powershell: bool) -> str:
@@ -186,24 +202,39 @@ def mark_scopes(command: str) -> str:
     return "".join(out)
 
 
-def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> tuple[str, bool]:
-    """``(new_cwd, moved)``; ``moved`` is False when the target is not a directory."""
-    target = None
-    i = 0
+def _single_target(args: list[str], powershell: bool, flags: tuple[str, ...]) -> str | None:
+    """The one literal target of a directory-changing command, or None when the form is
+    not one the tracker understands. Allowlist: ``flags`` (bash) or ``-Path`` /
+    ``-LiteralPath`` (PowerShell), then exactly one target with nothing the shell would
+    expand (``$``, backtick, ``(``, a glob, ``~user``, ``~-``). Anything else, a bare
+    command included, is None."""
+    target, i = None, 0
     while i < len(args):
         a = args[i]
-        if powershell and a.lower() in ("-path", "-literalpath") and i + 1 < len(args):
-            target = args[i + 1]
-            break
-        if a == "-" or not a.startswith("-"):
-            target = a
-            break
         i += 1
-    # A bare `cd` goes to the home folder, which the text does not name.
-    if not target:
-        return UNKNOWN_CWD, True
-    # `cd -` is $OLDPWD; `$VAR`, `$(...)` and backticks are decided by the shell.
-    if target == "-" or "$" in target or "`" in target:
+        if powershell and a.lower() in ("-path", "-literalpath"):
+            if i >= len(args) or target is not None:
+                return None
+            target, i = args[i], i + 1
+        elif a in flags and not powershell:
+            continue
+        elif a.startswith("-") or target is not None:  # `cd -`, `-n`, `-StackName`, `a b`
+            return None
+        else:
+            target = a
+    if not target or _UNREADABLE_TARGET.search(target):
+        return None
+    if target.startswith("~") and target != "~" and not target.startswith("~/"):
+        return None
+    return target
+
+
+def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool,
+             flags: tuple[str, ...] = ("-L", "-P", "--")) -> tuple[str, bool]:
+    """``(new_cwd, moved)``; ``moved`` is False when the target is not a directory. A
+    form the tracker does not understand gives ``(UNKNOWN_CWD, True)``."""
+    target = _single_target(_clean_args(args), powershell, flags)
+    if target is None:
         return UNKNOWN_CWD, True
     target = os.path.expanduser(target)
     if os.name == "nt":
@@ -218,33 +249,81 @@ def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> tup
     return (new, True) if os.path.isdir(new) else (cwd, False)
 
 
+def _clean_args(args: list[str]) -> list[str]:
+    """Drop a trailing ``# comment`` and redirections (``2>/dev/null``, ``> f``)."""
+    out, i = [], 0
+    while i < len(args) and not args[i].startswith("#"):
+        m = _REDIRECT.match(args[i])
+        if m:
+            i += 1 if m.group(1) else 2
+        else:
+            out.append(args[i])
+            i += 1
+    return out
+
+
 def chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
-    """The cwd after ``cd args``. A bare ``cd``, and a target that cannot be read from
-    the text, give ``UNKNOWN_CWD``."""
+    """The cwd after ``cd args``. A bare ``cd``, and any form the tracker does not
+    understand, give ``UNKNOWN_CWD``."""
     return _resolve(cwd, event_cwd, args, powershell)[0]
 
 
 def track_dir(name: str, cwd: str, stack: list[str], event_cwd: str, args: list[str],
               powershell: bool) -> str:
     """The cwd after a ``cd`` / ``pushd`` / ``popd`` (or PowerShell equivalent).
-    ``stack`` is the directory stack of the current scope, updated in place."""
+    ``stack`` is the directory stack of the current scope, updated in place. Only the
+    forms in ``_single_target`` are followed; any other gives ``UNKNOWN_CWD``, and a
+    push or pop we cannot follow also forgets the stack."""
     if name in _POP:
-        # `popd +1`, `popd -n`: not followed. An empty stack is the unseen part of
-        # the session's own stack.
-        return stack.pop() if stack and not args else UNKNOWN_CWD
+        # `popd +1`, `Pop-Location -StackName s`: not followed. An empty stack is the
+        # unseen part of the session's own stack.
+        if stack and not _clean_args(args):
+            return stack.pop()
+        stack.clear()
+        return UNKNOWN_CWD
     if name not in _PUSH:
         return chdir(cwd, event_cwd, args, powershell)
-    if any(_STACK_ARG.match(a) for a in args):  # `pushd +1` rotates the stack
+    new, moved = _resolve(cwd, event_cwd, args, powershell, ("--",))
+    if new == UNKNOWN_CWD:  # `pushd -n x`, `pushd +1`, a bare push, a computed target
+        stack.clear()
         return UNKNOWN_CWD
-    if not args:  # bare `pushd` swaps the top of the stack with the cwd
-        if stack:
-            stack[-1], cwd = cwd, stack[-1]
-        return cwd
-    new, moved = _resolve(cwd, event_cwd, args, powershell)
     if moved:  # a failed pushd pushes nothing
         stack.append(cwd)
         return new
     return cwd
+
+
+def _dir_word(word: str) -> bool:
+    return word.lower().strip("({@$&)};") in CD_PS
+
+
+def has_dir_word(words: list[str]) -> bool:
+    """True when any word is a directory-changing word, even decorated (``(cd``)."""
+    return any(_dir_word(w) for w in words)
+
+
+def wrapper_chdir(words: list[str], idx: int) -> bool:
+    """True when a wrapper before the command word changes its directory: ``env -C d``,
+    ``env --chdir=d``, ``sudo -D d``."""
+    wrapper = None
+    for w in words[:idx]:
+        name = prog(w)
+        if name in _ALL_WRAPPERS:
+            wrapper = name
+        elif wrapper == "env" and (w.startswith("-C") or w.startswith("--chdir")):
+            return True
+        elif wrapper == "sudo" and (w.startswith("-D") or w.startswith("--chdir")):
+            return True
+    return False
+
+
+def mentions_chdir(words: list[str], idx: int) -> bool:
+    """Generous: True when the segment could change directory. A directory word
+    anywhere, one inside the argument string of a runner (``bash -c 'cd x && …'``), or a
+    wrapper's ``--chdir``."""
+    runner = idx < len(words) and prog(words[idx]) in RUNNERS
+    return (has_dir_word(words) or wrapper_chdir(words, idx)
+            or (runner and any(CHDIR_TEXT.search(w) for w in words[idx + 1:])))
 
 
 def native_path(path: str) -> str:
