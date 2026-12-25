@@ -12,9 +12,11 @@ Failure mode
 
 * **Not a PR creation** (the overwhelming case): ``pr_command_parse.is_candidate``
   is one regex search. Nothing else runs: no parse, no git, no subprocess.
-* **Parser trouble that is not a clear PR creation**: allow, with a stderr note.
-* **A PR creation is positively identified** (decision D5): from there any
-  internal error fails closed, because ``main`` exits 2, which blocks the call.
+* **Once a command is a candidate** (the prefilter matched a PR creation, decision D5):
+  any parser failure, ``ParseError`` or not, fails closed. It becomes an ``unparsed``
+  request that denies unless a valid override applies, with a stderr note naming a
+  non-``ParseError`` exception. Any later internal error also fails closed, because
+  ``main`` exits 2, which blocks the call.
 
 Decisions (see ``.sisyphus/plans/post-build-qa.md``): D3 override first, D4
 unresolvable head / missing git denies and a cwd outside a git repo allows (only
@@ -245,14 +247,16 @@ def evaluate(event: dict) -> str | None:
         return None  # the common path: nothing below this line may run
     try:
         reqs = parse(event)
-    except ParseError:  # D5: a PR creation whose structure could not be read
+    except Exception as exc:  # D5: a PR creation whose structure could not be read
+        # ParseError is the expected case; any other parser failure is treated the same,
+        # because the command already passed `is_candidate` (it mentions a PR creation).
+        if not isinstance(exc, ParseError):
+            print(f"pr_qa_gate: parser error on a PR candidate, failing closed: {exc!r}",
+                  file=sys.stderr)
         cwd = event.get("cwd")
         reqs = [PrRequest(kind="unparsed", cwd=cwd if isinstance(cwd, str) and cwd
                           else os.getcwd(),
                           cwd_changed=changes_directory(_raw_command(event) or ""))]
-    except Exception as exc:
-        print(f"pr_qa_gate: parser error, not gating: {exc!r}", file=sys.stderr)
-        return None
     # From here a PR creation is positively identified: errors propagate (fail closed).
     for req in reqs:
         denied = _check(req)

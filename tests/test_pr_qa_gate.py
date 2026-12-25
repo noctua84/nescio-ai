@@ -350,10 +350,13 @@ class OtherShapesTest(GateRepoCase):
         self.record()
         self.assert_allow(self.bash('gh pr create --title "unterminated --body b'))
 
-    def test_unexpected_parser_error_allows_with_stderr_note(self):
+    def test_unexpected_parser_error_fails_closed_with_stderr_note(self):
         with mock.patch.object(gate, "parse", side_effect=RuntimeError("boom")):
-            err = self.assert_allow(self.bash("gh pr create --title t --body b"))
+            result, err = self.run_gate(self.bash("gh pr create --title t --body b"))
+        self.assertIsInstance(result, str)
+        self.assertIn("missing verdict", result)
         self.assertIn("parser error", err)
+        self.assertIn("boom", err)
 
 
 class MainEntryTest(GateRepoCase):

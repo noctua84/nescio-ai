@@ -48,7 +48,10 @@ _SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 # `gh [global flags] pr create|new` (`new` is gh's alias). The gh word may be quoted
 # (`"gh" pr create`) and `-R o/r` may sit before `pr`.
 _PR_CREATE_TEXT = (r"gh(?:\.exe)?['\"]?\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*pr\s+(?:create|new)\b")
-_WORD_START = r"(?:^|[\s;&|(`'\"/\\])"
+# Permissive on purpose: this is only "might this be a PR creation". `gh` counts unless a
+# word character, `-` or `.` precedes it, so `)gh`, `}gh`, `$(true)gh` all count while
+# `ghost`, `my-gh` and `x.gh` do not. A false positive costs one `parse()` call.
+_WORD_START = r"(?<![\w.-])"
 _PR_CREATE = re.compile(_WORD_START + _PR_CREATE_TEXT, re.IGNORECASE)
 _CANDIDATE = re.compile(
     _WORD_START + r"(?:" + _PR_CREATE_TEXT + r"|gh(?:\.exe)?\s+api\b[^\n]*\bpulls\b)",
