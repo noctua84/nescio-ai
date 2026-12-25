@@ -536,8 +536,8 @@ jobs:
     uses: ./.github/workflows/claude-review-core.yml
     with:
       pr_number: ${{ github.event.pull_request.number }}
-      # Diffs of the generated review core are large; the default of 30 turns
-      # runs out on them.
-      max_turns: 50
+      # Large diffs exhaust a 50-turn cap: both generated-core diffs and big
+      # feature PRs (PR 304, 44 files, ~9.8k lines, ran 52 turns) need more.
+      max_turns: 100
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
