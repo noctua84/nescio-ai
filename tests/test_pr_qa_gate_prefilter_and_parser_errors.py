@@ -145,3 +145,43 @@ class ParserErrorFailsClosedTest(_E2eCase):
         self.assertIsNone(result, f"expected silence, got deny: {result}")
         self.assertFalse(patched.called, "parse ran for a non-candidate command")
         self.assertEqual(err, "")
+
+
+# --- An expansion in the command word: bash runs `gh` when the expansion is empty ----
+EXPANDED_GH = (
+    "${x}gh pr create --fill",
+    '"$x"gh pr create --fill',
+    "$(printf '')gh pr create --fill",
+    "`true`gh pr create --fill",
+)
+
+
+class ExpansionInCommandWordTest(_E2eCase):
+
+    def test_expanded_gh_denies_in_the_unrecorded_repo(self):
+        for cmd in EXPANDED_GH:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(pcp.is_candidate(self.bash(cmd)))
+                self.assert_deny(self.bash(cmd), MISSING)
+
+    def test_expanded_gh_parses_to_an_unparsed_request(self):
+        for cmd in ("${x}gh pr create --fill", '"$x"gh pr create --fill',
+                    "FOO=1 ${x}gh pr new", "gh$x pr create"):
+            with self.subTest(cmd=cmd):
+                got = pcp.parse(self.bash(cmd))
+                self.assertEqual([r.kind for r in got], [pcp.KIND_UNPARSED])
+
+    def test_expanded_gh_allows_in_the_recorded_repo(self):
+        # Checked against the session cwd's HEAD verdict, exactly like any unparsed request.
+        self.assert_allow(self.bash("${x}gh pr create --fill", cwd=self.recorded))
+
+    def test_expanded_gh_after_a_cd_denies_with_the_unknown_cwd_reason(self):
+        self.assert_deny(self.bash('cd ../repo && "$x"gh pr create --fill',
+                                   cwd=self.recorded), UNKNOWN)
+
+    def test_expansion_followed_by_other_words_stays_silent(self):
+        for cmd in ("echo ${x}ghost", "${x}ghost pr create", "${x}gh pr list",
+                    "${x}gh pr create --help"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(pcp.parse(self.bash(cmd)), [])
+        self.assert_allow(self.bash("echo ${x}ghost"))
