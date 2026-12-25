@@ -187,7 +187,8 @@ for the head tree. The gate allows the PR when any of these holds:
   characters, in what feeds the PR and nothing else: the parsed value of `--body` /
   `-b` (or the `body=` field of `gh api`), the `--body-file` text, the MCP body, or a
   heredoc (PowerShell here-string) attached to the PR command itself, as in
-  `gh pr create --body-file - <<'EOF'` or `--body "$(cat <<'EOF' … EOF)"`. The raw
+  `gh pr create --body-file - <<'EOF'` or `--body "$(cat <<'EOF' … EOF)"` (the
+  `)"` may sit on the terminator line, as bash allows, or on its own line). The raw
   command line is never searched, so a `QA-Override:` in a `git commit -m "…"`, in a
   heredoc fed to another command, or inside a `bash -c '…'` / `xargs` string is not an
   override. The marker counts only as the first text on a line, with at most 3 leading
@@ -248,7 +249,12 @@ Anything else fails closed, because the command text does not reveal where it go
 `Push-Location -StackName s`, a `popd` with no matching `pushd`, `env -C` / `--chdir`
 (and `sudo -D`) in front of `gh`, and in PowerShell a computed target
 (`Set-Location (Join-Path …)`) or a directory word that is not the command word
-(`(cd repo)`). The working directory becomes unknown and the gate denies with a
+(`(cd repo)`). A `cd` inside a string the gate cannot read also counts: a runner
+string (`bash -c 'cd ../x && gh pr create'`, `sh -c`, `eval`, `xargs sh -c`,
+`pwsh -c`, `cmd /c`) or a command whose quotes do not balance. The gate evaluates
+such a command against no repository, whatever the session directory is. A runner
+string with no `cd` in it is still evaluated at the session directory. The working
+directory becomes unknown and the gate denies with a
 reason saying it could not tell which repository the command runs in. A later `cd` to
 an absolute literal path resolves it again; a relative one does not. `cd` to a literal
 path first, or run `gh` from the repo directory (`gh -R` does not help). A valid
