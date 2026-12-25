@@ -2,8 +2,8 @@
 """SessionStart hook: nudge to harvest, surface a harvest left unstamped, flag a
 fired ADR 0002 memory-revisit trigger, and say when a dream is due.
 
-Four reminders. The first two are priority-ordered against each other; the
-third and fourth are independent subjects, each printed *in addition* to
+Five reminders. The first two are priority-ordered against each other; the
+third to fifth are independent subjects, each printed *in addition* to
 whichever of the first two fires, never instead:
 
 1. **An unfinished harvest.** `scripts/mark_harvested.py` drops a
@@ -21,6 +21,10 @@ whichever of the first two fires, never instead:
 3. **A fired (or near-fired) ADR 0002 memory trigger.** Implemented in
    `memory_trigger_nudge.py`, which shells out to `scripts/check_memory_
    triggers.py`; this hook only calls it from `main()`.
+4. **A dream due for this repo.** Implemented in `dream_nudge.py`.
+5. **QA overrides logged since the last session.** Implemented in
+   `qa_override_nudge.py`: surfaces PRs opened with a logged `QA-Override:`
+   line since the previous session.
 
 The irony is deliberate: the machine-global stamping bug was invisible precisely
 because it silenced this hook (a spurious watermark zeroes every count), so this
@@ -42,6 +46,7 @@ from pathlib import Path
 import record_stop as rs  # noqa: E402
 from dream_nudge import dream_nudge  # noqa: E402
 from memory_trigger_nudge import trigger_nudge  # noqa: E402
+from qa_override_nudge import override_nudge  # noqa: E402
 
 try:
     NUDGE_THRESHOLD = int(os.environ.get("CLAUDE_HARVEST_NUDGE_THRESHOLD", "20"))
@@ -198,6 +203,10 @@ def main() -> int:
         dream = dream_nudge(event)
         if dream:
             print(dream)
+        # Another independent subject: QA overrides logged by the PR gate.
+        override = override_nudge(event)
+        if override:
+            print(override)
     except Exception:
         return 0
     return 0

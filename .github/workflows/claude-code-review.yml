@@ -120,6 +120,7 @@ jobs:
     uses: ./.github/workflows/claude-review-core.yml
     with:
       pr_number: ${{ github.event.inputs.pr_number }}
-      # max_turns omitted — core default (30). Raise for larger diffs.
+      # A manual re-run gets the same turn budget as the automatic run.
+      max_turns: 100
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

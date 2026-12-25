@@ -81,19 +81,19 @@ plan.
 
 ### PHASE 5: VERIFY
 
-Checks that the whole thing works. `qa-guard` discovers and runs the project's CI
-checks and fixes mechanical failures; `reviewer` then audits the implementation
-against the plan for bugs, regressions, security and coverage. A genuine bug
-found here is implementation work, not a review note. You are asked whether to
-deliver.
+Checks that the whole thing works. `doc-writer` writes any planned docs from the
+`doc-researcher` findings. `qa-guard` runs the CI checks, fixes mechanical failures and
+commits the fixes. `reviewer` then audits the committed HEAD against the plan, for bugs,
+security and performance; its verdict gates the PR, with exemptions. A genuine bug found
+here is implementation work, not a review note. You are asked whether to deliver.
 
 ### PHASE 6: DELIVER
 
-Commits, and lands the findings collected on the way. Those carried-forward
-findings are presented as *candidate* spawned tasks — findings that never reach
-you die with the session. Documentation is written by `doc-writer` from the
-research gathered during execution. You are offered the delivery options: commit,
-commit and open a PR, commit and merge, or review the diff first.
+Commits, and presents the carried-forward findings as *candidate* spawned tasks. A PR is
+opened with `gh pr create --body-file`, stating the `reviewer` verdict and linking the
+report. Pushes after that are not gated, so re-run `reviewer` after pushing fixes. You
+are offered the options: commit, commit and open a PR, commit and merge, or review the
+diff first.
 
 ## Gates
 

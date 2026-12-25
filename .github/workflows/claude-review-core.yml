@@ -99,7 +99,7 @@ on:
         description: "Claude turn budget (repo-specific; raise for larger diffs)"
         required: false
         type: number
-        default: 30
+        default: 100
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true

@@ -165,7 +165,7 @@ reviews.
 
 - **Wiring:** job `claude-review` (`name: Claude Code Review`) in
   `.github/workflows/tests.yml`, with `needs: [tests, lint, lockfile]` and
-  `max_turns: 50`. It calls the mirror at `.github/workflows/claude-review-core.yml`.
+  `max_turns: 100`. It calls the mirror at `.github/workflows/claude-review-core.yml`.
 - **Skipped PRs:** drafts, fork PRs, `dependabot[bot]` and `github-actions[bot]`,
   `release-please--*` branches, and the `skip-claude-review` label. `tests.yml`
   also triggers on `ready_for_review`.

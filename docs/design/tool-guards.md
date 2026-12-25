@@ -1,7 +1,7 @@
 # Tool-call guards: enforcing crew boundaries with hooks
 
 **Status:** exploration + two prototype guards (`hooks/check_file_guard.py`,
-`hooks/planner_spawn_guard.py`).
+`hooks/planner_spawn_guard.py`); the pre-PR QA gate was added later.
 **Question:** which of the boundaries the agent prompts state can Claude Code
 hooks enforce in code, and how reliably?
 
@@ -259,6 +259,20 @@ A per-linter allowlist for `--config <file>` would remove the first group. It
 was not added, to keep the prototype's allowlist small enough to audit.
 `git add` / `git commit` naming a check file would also be denied. That costs
 nothing, because `qa-guard` does not commit.
+
+## Later addition: the pre-PR QA gate
+
+`hooks/pr_qa_gate.py` is a third guard of a different kind. It is not tied to an
+agent: it fires on every `Bash`, `PowerShell` and MCP `create_pull_request` call
+in every repo, and denies a PR command unless the head tree has a recorded
+`PASS` / `PASS_WITH_FINDINGS` verdict from the `reviewer`, the PR delta is
+docs-only, or the command carries `QA-Override: <reason>` (at least 15
+characters; logged and reported at the next session start). It fails closed once
+a command is positively identified as a PR command, and open outside a git
+repository. Like the shell guard it is a **tripwire, not a sandbox**: the web
+UI, wrapped or aliased `gh`, `gh api graphql`, CI-opened PRs and pushes after a PR
+exists are not seen, and Codex has no hooks. User-facing description:
+[Hooks](../../docs_site/docs/hooks.md#pretooluse-pr_qa_gatepy).
 
 ## Next steps (not done here)
 
