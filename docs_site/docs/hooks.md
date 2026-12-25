@@ -296,6 +296,20 @@ Known gaps in the command parser:
   the gate runs) and a PowerShell here-string assigned to a variable first
   (`$body = @'…'@`) are not read; the gate denies for a missing verdict. Put the
   override inline in `--body`, or use `--body-file - <<'EOF'`.
+- A heredoc delimiter line with trailing blanks (`EOF  `) ends the body early in
+  the gate, but bash does not end it there. The text bash still reads as body is
+  then read as commands, and a valid `QA-Override:` in it is not seen: a false
+  deny.
+- A bare `EOF)` outside any `$(…)` also ends the body early in the gate, while
+  bash keeps reading. Same effect: a false deny.
+- A `<<` inside quotes, a comment or arithmetic (`$((1<<X))`) is taken as a
+  heredoc. The gate then swallows the text up to a later line equal to the word,
+  so a `gh pr create` in that text goes unseen: a false allow, for a deliberately
+  crafted command only.
+- A second heredoc on the same line (`cat <<'A' <<'B'`) is not tracked, so its
+  body is read as command text and a `QA-Override:` in it is not seen: a false
+  deny.
+- A quote- and arithmetic-aware heredoc scanner is a planned follow-up.
 - Only the first `QA-Override:` line is considered. A placeholder line before a
   real one denies, which fails safe.
 - A rare false deny: `bash -c "git commit -m 'gh pr create'"` is read as a PR
