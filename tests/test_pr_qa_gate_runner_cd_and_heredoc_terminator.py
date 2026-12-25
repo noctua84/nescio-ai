@@ -299,3 +299,46 @@ class HereStringIsNotAHeredocTest(_E2eCase):
                f"Summary\n\nQA-Override: {GOOD}\nEOF")
         self.assert_allow(self.bash(cmd))
         self.assertEqual([ln["reason"] for ln in self.override_lines()], [GOOD])
+
+
+class DocumentedHeredocGapsTest(GateRepoCase):
+    """Pins what ``gate.evaluate`` returns today for the heredoc gaps listed under
+    "Known gaps in the command parser" in docs_site/docs/hooks.md. The assertions pin
+    the gate's current answer, which differs from bash in each case; they should flip
+    once the quote-aware heredoc scanner lands.
+    """
+
+    def test_trailing_blank_delimiter_hides_a_valid_override(self):
+        """Pins a known gap listed in docs_site/docs/hooks.md: ``EOF  `` (trailing
+        blanks) ends the body early in the gate, so the override that bash feeds is
+        not seen and the gate denies. Should flip once the quote-aware scanner lands."""
+        cmd = (f"gh pr create --title t --body-file - <<'EOF'\nSummary\nEOF  \n"
+               f"QA-Override: {GOOD}\nEOF")
+        self.assert_deny(self.bash(cmd), MISSING)
+
+    def test_bare_eof_paren_hides_a_valid_override(self):
+        """Pins a known gap listed in docs_site/docs/hooks.md: a bare ``EOF)`` outside
+        any ``$(...)`` ends the body early in the gate, so the override that bash feeds
+        is not seen and the gate denies. Should flip once the quote-aware scanner lands."""
+        cmd = (f"gh pr create --title t --body-file - <<'EOF'\nSummary\nEOF)\n"
+               f"QA-Override: {GOOD}\nEOF")
+        self.assert_deny(self.bash(cmd), MISSING)
+
+    def test_arithmetic_shift_is_taken_as_a_heredoc_and_hides_a_following_pr(self):
+        """Pins a known gap listed in docs_site/docs/hooks.md: ``<<`` inside arithmetic,
+        quotes or a comment is taken as a heredoc, which swallows the ``gh pr create``
+        that follows, so the gate allows it. The control without the shift denies.
+        Should flip once the quote-aware scanner lands."""
+        self.assert_deny(self.bash("echo ok\ngh pr create --fill\nX"), MISSING)
+        for prefix in ("echo $((1<<X))", 'echo "<<X"', "echo ok # <<X"):
+            with self.subTest(prefix=prefix):
+                self.assert_allow(self.bash(f"{prefix}\ngh pr create --fill\nX"))
+
+    def test_stacked_heredoc_hides_a_valid_override_in_the_second_body(self):
+        """Pins a known gap listed in docs_site/docs/hooks.md: a second heredoc on the
+        same line (``<<'A' <<'B'``) is not tracked, so the override in its body, which
+        bash feeds to the command, is not seen and the gate denies. Should flip once the
+        quote-aware scanner lands."""
+        cmd = (f"gh pr create --title t --body-file - <<'A' <<'B'\nsummary\nA\n"
+               f"QA-Override: {GOOD}\nB")
+        self.assert_deny(self.bash(cmd), MISSING)
