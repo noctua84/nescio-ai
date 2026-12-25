@@ -162,7 +162,11 @@ above it is not tied to one agent: it applies to every agent in every repo, once
 `python install.py` has been re-run to wire it. It is wired with the matcher
 `^(Bash|PowerShell|mcp__.*__create_pull_request)$` and no `if` condition; the
 script's own prefilter returns before running any subprocess for a command that
-is not a PR command.
+is not a PR command. The prefilter is deliberately permissive: it matches `gh` or
+`gh.exe` followed by `pr create` / `pr new` (or `api … pulls`) whenever the `gh` is
+not preceded by a word character, `-` or `.`, so `)gh`, `$(true)gh` and `;gh` all
+count while `ghost` and `my-gh` do not. A false positive costs one parse, never a
+wrong allow.
 
 It detects `gh pr create` and `gh pr new` (also with global flags such as
 `gh -R owner/repo pr create`, and with a quoted `gh`), a `gh api …/pulls` POST,
@@ -227,7 +231,8 @@ unseen.
   the same PR command is denied as "could not tell which repository".
 - **Closed:** once a command is positively identified as a PR command the gate
   does not guess. Any mention of `gh pr create` or `gh pr new` that cannot be
-  parsed is denied. Every git failure other than "not a git repository" also
+  parsed is denied, and so is any parser error of any kind, not only a parse
+  failure: the gate treats it as an unparsed PR request. Every git failure other than "not a git repository" also
   denies with a reason: a timeout, dubious ownership, a missing working
   directory, a missing `git` binary or any other error.
 
