@@ -143,9 +143,14 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         # Explicit ref pins to the PR HEAD SHA (important for the manual
         # dispatch path, which otherwise checks out the default branch).
-        # fetch-depth 0 so `git diff base...head` resolves on multi-commit
-        # PRs. The restore step below depends on it too: all branches are
-        # fetched, so the base branch is available without credentials.
+        # fetch-depth 0 so the full history is present for the steps below:
+        # the restore step finds the base branch among the fetched
+        # branches without credentials, and the "Resolve diff base" step
+        # finds the merge base of base and head. That history does NOT
+        # last into the Claude step: claude-code-action fetches the base
+        # branch again with `--depth=1`, which makes the repository
+        # shallow, so `git diff base...head` and `git merge-base` fail
+        # there with "no merge base" whenever the PR is behind its base.
         # No persisted credentials: Claude runs in this job.
         with:
           ref: ${{ steps.pr.outputs.head_sha }}
@@ -170,6 +175,30 @@ jobs:
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
         run: |
           # @inline scripts/claude-review/restore-trusted-config.sh
+
+      # Computes the commit Claude diffs against: the merge base of the
+      # PR's base and head. It must run here, BEFORE the Claude step,
+      # while the checkout is still full-depth: the action's own
+      # `git fetch origin <base> --depth=1` makes the repository shallow
+      # and leaves the base tip without parents, and from then on no
+      # merge base can be found. A PR that is behind its base would
+      # otherwise have no usable diff, and the review spent turns on
+      # commands it is not allowed to run trying to work around that.
+      # The prompt (Step 1) diffs `<diff_base> <head_sha>` instead of
+      # `base...head`.
+      #
+      # Fail-hard on a malformed SHA (no `continue-on-error`); unrelated
+      # histories only warn and fall back to the base tip. No token.
+      #
+      # PR-controlled data is never interpolated into the script; values
+      # reach the shell only through `env:`.
+      - name: Resolve diff base
+        id: diffbase
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          # @inline scripts/claude-review/resolve-diff-base.sh
 
       # No Node / npm ci: this is static analysis only. Test execution
       # — the project's test suite — is owned by the CI workflow.
@@ -242,9 +271,16 @@ jobs:
           #   anyway: Claude Code treats that directory as protected and
           #   denies the write in a headless run even with `Write`
           #   allowed.)
+          # - No sub-agents or background tasks: `--disallowed-tools`
+          #   removes `Agent`, `Task` and `TaskOutput`. They need no
+          #   permission, so the allow-list above cannot remove them.
+          #   On a large PR the review spawned background agents and
+          #   then waited on them until it hit the turn cap with
+          #   nothing staged.
           claude_args: >-
             --max-turns ${{ inputs.max_turns }}
             --allowed-tools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(git diff:*),Bash(git log:*),Bash(cat:*),Write,Read,Grep,Glob"
+            --disallowed-tools "Agent,Task,TaskOutput"
           prompt: |
             You are performing a mandatory code review for PR #${{ steps.pr.outputs.number }} in ${{ github.repository }}.
 
@@ -261,6 +297,44 @@ jobs:
             review only runs after CI is green. Do NOT re-run tests —
             focus on test COVERAGE GAPS (changed code without tests), not
             pass/fail.
+
+            ---
+
+            ## Turn budget (read before Step 0)
+
+            You have ${{ inputs.max_turns }} turns. Every assistant
+            message is one turn, however many tool calls it holds, so
+            batch independent `Read` / `Grep` / `Glob` calls into ONE
+            message instead of issuing them one by one. A review that
+            runs out of turns before staging anything publishes nothing.
+
+            - Do all the work yourself. Sub-agents and background tasks
+              are disabled: do not try to start one.
+            - Never wait, poll or sleep.
+            - Only these Bash prefixes run: `gh pr view`, `gh pr diff`,
+              `git diff`, `git log` and `cat`. Anything else is denied and
+              wastes a turn: python, `git show`, `git merge-base`,
+              `git rev-parse`, `ls`, `sed`, and any chained command
+              (`;`, `&&`, a pipe). Use `Read`, `Grep` and `Glob` for
+              files.
+            - Do not write scratch scripts or test files.
+            - Stage early. Write `/tmp/review-outbox/summary.md` as soon
+              as the Step 2 summary is drafted. Immediately after Step 1,
+              write a PROVISIONAL `/tmp/review-outbox/review.md`: line 1
+              `<!-- claude-comprehensive-review -->`, line 2
+              `<!-- claude-verdict: CHANGES_REQUESTED -->`, then a short
+              body saying the review did not finish within its turn
+              budget. If you are cut off, that file is what gets
+              published: a fail-closed review rather than nothing. Step 4
+              overwrites it with the real review (if `Write` refuses to
+              overwrite, `Read` the file once and write it again).
+            - On a large PR (many changed files), read the diff first and
+              read a full file only where the diff hunks lack the context
+              you need. Put correctness and security ahead of style.
+            - Reserve: once about ${{ inputs.max_turns }} minus 10 turns
+              are used, stop investigating and finalize
+              `/tmp/review-outbox/review.md` (Step 4). Stage inline
+              findings (Step 5) only if turns remain after that.
 
             ---
 
@@ -338,15 +412,23 @@ jobs:
 
             ## Step 1: Understand the PR
 
-            Run `git diff ${{ steps.pr.outputs.base_sha }}...${{ steps.pr.outputs.head_sha }}` to get the full diff.
-            Run `git log --oneline ${{ steps.pr.outputs.base_sha }}...${{ steps.pr.outputs.head_sha }}` to see commit history.
-            Read all changed files fully (not just the diff hunks) to understand context.
+            Run `git diff ${{ steps.diffbase.outputs.diff_base }} ${{ steps.pr.outputs.head_sha }}` to get the full diff.
+            Run `git log --oneline ${{ steps.diffbase.outputs.diff_base }}..${{ steps.pr.outputs.head_sha }}` to see commit history.
+            Read the changed files to understand context: fully when the
+            PR is small, and on a large PR only where the diff hunks lack
+            the context you need (see the turn budget above).
             Read CLAUDE.md for project coding guidelines and architecture rules.
 
-            You do NOT need `git fetch` for the diff (and it is not
-            available to you). The checkout step already set up base/head
-            at `fetch-depth: 0`, so the diff and log commands above
-            resolve directly.
+            Then write the PROVISIONAL `/tmp/review-outbox/review.md`
+            described in the turn budget above, before you start Step 2.
+
+            The diff base is the merge base of the PR's base and head. A
+            workflow step computed it BEFORE the repository became
+            shallow, so the two commands above are correct as written.
+            Do NOT use `base...head`, `git merge-base` or `git fetch`
+            (none of them is available to you), and do not try to
+            diagnose why the repository is shallow: it is, and the diff
+            base already accounts for it.
 
             ---
 
@@ -545,7 +627,9 @@ jobs:
             verdict marker, and the merge gate reads only line 2. The publish
             step edits the existing review comment in place or creates it,
             exactly as for the summary — you never need a comment id. The
-            `merge-gate` job reads this comment, so always stage it.
+            `merge-gate` job reads this comment, so always stage it. This
+            write replaces the provisional review you staged after
+            Step 1; if it never happens, the provisional one stands.
 
             ---
 
@@ -555,7 +639,8 @@ jobs:
             inline findings in Step 5: each staged inline finding costs a
             turn of its own and a max-turns cut-off must not be what
             decides whether a learning is kept. Spend at most one turn on
-            it.
+            it, and skip it when you are already inside the turn-budget
+            reserve.
 
             Decide whether the review surfaced a DURABLE, LIKELY-TO-RECUR
             learning of kind `regression | security | architecture` — a
@@ -762,6 +847,13 @@ jobs:
               `/tmp/review-learnings/`); a later workflow step publishes
               it, and the `merge-gate` job submits the formal review.
             - Do NOT skip any of the six checks (3a–3f) — all are mandatory even if findings are empty.
+              The one exception is the turn-budget reserve: when it
+              forces you to finalize early, say in the review which
+              checks were not completed.
+            - The provisional `review.md` from the turn budget is a
+              placeholder, never the final review: Step 4 overwrites it,
+              and it keeps the CHANGES_REQUESTED marker on line 2 so a
+              cut-off run fails closed.
             - Do NOT tail or truncate test output — you are not running tests; reason from source.
             - Do NOT create duplicate comments. Always check prior state first.
             - Every finding MUST reference a specific file and line number from the PR diff.

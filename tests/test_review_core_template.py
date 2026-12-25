@@ -26,6 +26,7 @@ RESOLVE_STEP = "Resolve PR context"
 CHECKOUT_STEP = "Checkout PR head"
 RESTORE_STEP = "Restore base-branch Claude configuration"
 SNAPSHOT_STEP = "Snapshot review state"
+DIFFBASE_STEP = "Resolve diff base"
 SCRUB_STEP = "Prune staged files before upload"
 UPLOAD_STEP = "Upload staged review"
 DOWNLOAD_STEP = "Download staged review"
@@ -170,6 +171,49 @@ class AllowedToolsTest(_CoreBase):
                     self.assertNotIn(tool, entry)
 
 
+class DisallowedToolsTest(_CoreBase):
+    """Sub-agents need no permission, so only `--disallowed-tools` removes them."""
+
+    def _disallowed(self):
+        args = self._claude_step()["with"]["claude_args"]
+        m = re.search(r'--disallowed-tools\s+"([^"]*)"', args)
+        self.assertIsNotNone(m, "claude_args has no --disallowed-tools \"...\" value")
+        return {t.strip() for t in m.group(1).split(",")}
+
+    def test_sub_agent_and_background_task_tools_are_disallowed(self):
+        self.assertTrue({"Agent", "Task", "TaskOutput"} <= self._disallowed())
+
+    def test_nothing_allowed_is_also_disallowed(self):
+        self.assertFalse(self._disallowed() & EXPECTED_ALLOWED_TOOLS)
+
+
+class DiffBaseStepTest(_CoreBase):
+    def test_runs_after_checkout_and_before_claude(self):
+        i = self._named_index(DIFFBASE_STEP, "review")
+        self.assertGreater(i, self._named_index(CHECKOUT_STEP, "review"))
+        self.assertLess(i, self._claude_index())
+
+    def test_has_an_id_the_prompt_reads(self):
+        step = self._named_step(DIFFBASE_STEP)
+        self.assertEqual(step.get("id"), "diffbase")
+        self.assertIn("steps.diffbase.outputs.diff_base",
+                      self._claude_step()["with"]["prompt"])
+
+    def test_inputs_arrive_through_env_only(self):
+        step = self._named_step(DIFFBASE_STEP)
+        self.assertNotIn("${{", step["run"])
+        self.assertEqual(
+            step.get("env"),
+            {"BASE_SHA": "${{ steps.pr.outputs.base_sha }}",
+             "HEAD_SHA": "${{ steps.pr.outputs.head_sha }}"})
+
+    def test_holds_no_token_and_cannot_be_skipped(self):
+        step = self._named_step(DIFFBASE_STEP)
+        self.assertNotIn("GH_TOKEN", step.get("env", {}))
+        self.assertNotIn("if", step)
+        self.assertNotIn("continue-on-error", step)
+
+
 class LearningStepTest(_CoreBase):
     def test_runs_in_publish_job_after_publish_step(self):
         # Never in the job that runs Claude: it holds the contents:write token.
@@ -226,6 +270,35 @@ class SlugRegexTest(_CoreBase):
 class PromptTest(_CoreBase):
     def _prompt(self):
         return self._claude_step()["with"]["prompt"]
+
+    def test_diff_uses_the_precomputed_base_not_a_triple_dot(self):
+        prompt = self._prompt()
+        self.assertIn("git diff ${{ steps.diffbase.outputs.diff_base }} "
+                      "${{ steps.pr.outputs.head_sha }}", prompt)
+        self.assertIn("git log --oneline ${{ steps.diffbase.outputs.diff_base }}.."
+                      "${{ steps.pr.outputs.head_sha }}", prompt)
+        self.assertNotIn("base_sha }}...", prompt)
+        self.assertNotIn("git diff ${{ steps.pr.outputs.base_sha", prompt)
+
+    def test_turn_budget_section_comes_before_state_discovery(self):
+        prompt = self._prompt()
+        budget = prompt.find("## Turn budget")
+        self.assertNotEqual(budget, -1, "prompt has no turn-budget section")
+        self.assertLess(budget, prompt.find("### State Discovery"))
+        self.assertIn("${{ inputs.max_turns }}", prompt[budget:prompt.find("### State Discovery")])
+
+    def test_turn_budget_forbids_sub_agents_and_waiting(self):
+        budget = self._prompt().split("## Turn budget", 1)[1].split("## CRITICAL", 1)[0]
+        self.assertIn("Sub-agents and background tasks", budget)
+        self.assertIn("Never wait", budget)
+
+    def test_stages_a_provisional_fail_closed_review_after_step_1(self):
+        prompt = self._prompt()
+        self.assertIn("PROVISIONAL `/tmp/review-outbox/review.md`", prompt)
+        budget = prompt.split("## Turn budget", 1)[1].split("## CRITICAL", 1)[0]
+        self.assertIn("<!-- claude-verdict: CHANGES_REQUESTED -->", budget)
+        step1 = prompt.split("## Step 1:", 1)[1].split("## Step 2:", 1)[0]
+        self.assertIn("PROVISIONAL", step1)
 
     def test_step_4b_before_step_5(self):
         prompt = self._prompt()
