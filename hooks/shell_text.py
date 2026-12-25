@@ -242,7 +242,7 @@ def _single_target(args: list[str], powershell: bool, flags: tuple[str, ...]) ->
     return target
 
 
-def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool,
+def _resolve(cwd: str, args: list[str], powershell: bool,
              flags: tuple[str, ...] = ("-L", "-P", "--")) -> tuple[str, bool]:
     """``(new_cwd, moved)``; ``moved`` is False when the target is not a directory. A
     form the tracker does not understand gives ``(UNKNOWN_CWD, True)``."""
@@ -275,13 +275,13 @@ def _clean_args(args: list[str]) -> list[str]:
     return out
 
 
-def chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
+def chdir(cwd: str, args: list[str], powershell: bool) -> str:
     """The cwd after ``cd args``. A bare ``cd``, and any form the tracker does not
     understand, give ``UNKNOWN_CWD``."""
-    return _resolve(cwd, event_cwd, args, powershell)[0]
+    return _resolve(cwd, args, powershell)[0]
 
 
-def track_dir(name: str, cwd: str, stack: list[str], event_cwd: str, args: list[str],
+def track_dir(name: str, cwd: str, stack: list[str], args: list[str],
               powershell: bool) -> str:
     """The cwd after a ``cd`` / ``pushd`` / ``popd`` (or PowerShell equivalent).
     ``stack`` is the directory stack of the current scope, updated in place. Only the
@@ -295,8 +295,8 @@ def track_dir(name: str, cwd: str, stack: list[str], event_cwd: str, args: list[
         stack.clear()
         return UNKNOWN_CWD
     if name not in _PUSH:
-        return chdir(cwd, event_cwd, args, powershell)
-    new, moved = _resolve(cwd, event_cwd, args, powershell, ("--",))
+        return chdir(cwd, args, powershell)
+    new, moved = _resolve(cwd, args, powershell, ("--",))
     if new == UNKNOWN_CWD:  # `pushd -n x`, `pushd +1`, a bare push, a computed target
         stack.clear()
         return UNKNOWN_CWD

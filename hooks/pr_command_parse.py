@@ -225,7 +225,7 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
         at = UNKNOWN_CWD if wrapper_chdir(words, idx) else cwd
         req = None
         if cmd in cd_names:
-            cwd = track_dir(cmd, cwd, stack, event_cwd, args, powershell)
+            cwd = track_dir(cmd, cwd, stack, args, powershell)
         elif cmd in ("gh", "gh.exe"):
             req = _gh(args, at)
         elif _expanded_gh(words[idx], args, at) or _hides_pr_create(words, idx):
