@@ -118,20 +118,24 @@ def take_heredocs(command: str, powershell: bool) -> tuple[str, list[str]]:
         if eol < 0:
             break
         word = m.group(2)
-        # The delimiter word at line start, then anything that is not a word character:
-        # bash 5.2 accepts `EOF)" --base main`, closing the substitution while
-        # `--base main` stays part of the command.
-        delim = re.compile(re.escape(word) + r"(?!\w)")
+        # A line ends the heredoc only if it is the delimiter word, then optional blanks
+        # and either `)` or the end of the line (a CR from CRLF input is the line end).
+        # Bash 5.2 accepts `EOF)" --base main`: the substitution closes while `--base main`
+        # stays part of the command. Only `<<-` strips leading tabs before the test; a
+        # plain `<<` delimiter must sit at column 0, and spaces are never stripped.
+        tabs = m.group(0).startswith("<<-")
+        delim = re.compile(re.escape(word) + r"(?=[ \t]*\r?(?:\)|$))")
         idx, end = eol + 1, -1
         while idx <= len(command):
             nl = command.find("\n", idx)
             line_end = len(command) if nl < 0 else nl
             raw = command[idx:line_end]
-            if delim.match(raw.lstrip()):
+            text = raw.lstrip("\t") if tabs else raw
+            if delim.match(text):
                 # Resume right after the delimiter word, not after the whole line: bash
                 # accepts `EOF)"` (with a warning), and the `)"` still closes the
                 # substitution the heredoc sits in.
-                end = idx + len(raw) - len(raw.lstrip()) + len(word)
+                end = idx + len(raw) - len(text) + len(word)
                 break
             if nl < 0:
                 break
