@@ -401,6 +401,12 @@ class PromptTest(_CoreBase):
         self.assertIn("Sub-agents and background tasks", budget)
         self.assertIn("Never wait", budget)
 
+    def test_turn_budget_forbids_creating_folders(self):
+        # `mkdir` is denied, and it once cost a turn: `Write` makes the folders.
+        budget = self._prompt().split("## Turn budget", 1)[1].split("## CRITICAL", 1)[0]
+        self.assertIn("Do not create folders.", budget)
+        self.assertIn("`Write` creates any missing parent", budget)
+
     def test_stages_a_provisional_fail_closed_review_after_step_1(self):
         prompt = self._prompt()
         self.assertIn("PROVISIONAL `/tmp/review-outbox/review.md`", prompt)

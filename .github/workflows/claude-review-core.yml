@@ -596,10 +596,12 @@ jobs:
             - Only these Bash prefixes run: `gh pr view`, `gh pr diff`,
               `git diff`, `git log` and `cat`. Anything else is denied and
               wastes a turn: python, `git show`, `git merge-base`,
-              `git rev-parse`, `ls`, `sed`, and any chained command
+              `git rev-parse`, `ls`, `sed`, `mkdir`, and any chained command
               (`;`, `&&`, a pipe). Use `Read`, `Grep` and `Glob` for
               files.
             - Do not write scratch scripts or test files.
+            - Do not create folders. `Write` creates any missing parent
+              folder itself, so `mkdir` (which is denied) is never needed.
             - Stage early. Write `/tmp/review-outbox/summary.md` as soon
               as the Step 2 summary is drafted. Immediately after Step 1,
               write a PROVISIONAL `/tmp/review-outbox/review.md`: line 1
