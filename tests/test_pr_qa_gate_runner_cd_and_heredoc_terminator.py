@@ -212,3 +212,58 @@ class HeredocTerminatorSharesLineTest(_E2eCase):
         out = self.hook(self.bash(self.body_cmd(GOOD, "EOF)")))
         self.assertIsNone(out, f"expected allow from the hook, got {out}")
         self.assertEqual([ln["reason"] for ln in self.override_lines()], [GOOD])
+
+
+# --- Fourth re-review, first Minor: a heredoc ends only where bash ends it --------
+# (docs/reports/2026-12-25-1321-post-build-qa-gate-rereview-4.md). Bash ends a heredoc
+# at a line that is the delimiter word, then only blanks and `)` or the end of the
+# line; `<<-` also strips leading tabs. A line that merely starts with the word does
+# not end it, so a body line such as `EOF; <<X` or `PR A adds the gate` stays body.
+# Inline `--body` text stays visible to the gate after an early cut, so the cases
+# below also use `--body-file -`, where the heredoc is the only place the override is.
+class HeredocTerminatorMatchesBashTest(_E2eCase):
+
+    def test_body_line_starting_with_the_terminator_is_not_one(self):
+        # `EOF; <<X` is body text: the heredoc really ends at the second `EOF`, so the
+        # `gh pr create` after it is a command and the unrecorded repo denies.
+        cmd = "cat <<'EOF'\nEOF; <<X\nEOF\ngh pr create --fill\nX"
+        self.assert_deny(self.bash(cmd), MISSING)
+        self.assert_nothing_logged()
+
+    def test_pr_delimiter_with_a_body_line_starting_pr_allows(self):
+        body = f"PR A adds the gate\n\nQA-Override: {GOOD}\nPR"
+        for cmd in (f"gh pr create --title t --body \"$(cat <<'PR'\n{body}\n)\"",
+                    f"gh pr create --title t --body-file - <<'PR'\n{body}"):
+            with self.subTest(cmd=cmd):
+                self.assert_allow(self.bash(cmd))
+        self.assertEqual({ln["reason"] for ln in self.override_lines()}, {GOOD})
+
+    def test_eof_foo_body_line_before_the_override_allows(self):
+        body = f"EOF foo\nQA-Override: {GOOD}\nEOF"
+        for cmd in (f"gh pr create --title t --body \"$(cat <<'EOF'\n{body}\n)\"",
+                    f"gh pr create --title t --body-file - <<'EOF'\n{body}"):
+            with self.subTest(cmd=cmd):
+                self.assert_allow(self.bash(cmd))
+        self.assertEqual({ln["reason"] for ln in self.override_lines()}, {GOOD})
+
+    def test_space_indented_terminator_does_not_end_either_operator(self):
+        # Bash strips tabs for `<<-`, never spaces: `  EOF` is body text for both.
+        for op in ("<<", "<<-"):
+            cmd = (f"gh pr create --title t --body-file - {op}'EOF'\n"
+                   f"Summary\n  EOF\nQA-Override: {GOOD}\nEOF")
+            with self.subTest(op=op):
+                self.assert_allow(self.bash(cmd))
+
+    def test_tab_indented_terminator_ends_only_a_dash_heredoc(self):
+        dash = (f"gh pr create --title t --body-file - <<-'EOF'\n"
+                f"Summary\n\nQA-Override: {GOOD}\n\tEOF")
+        self.assert_allow(self.bash(dash))
+        plain = (f"gh pr create --title t --body-file - <<'EOF'\n"
+                 f"Summary\n\tEOF\nQA-Override: {GOOD}\nEOF")
+        self.assert_allow(self.bash(plain))
+
+    def test_crlf_terminator_still_ends_the_heredoc(self):
+        # Commands can carry CRLF (see CONTINUATION): `EOF\r` is still the terminator.
+        cmd = ("gh pr create --title t --body \"$(cat <<'EOF'\r\n"
+               f"Summary\r\n\r\nQA-Override: {GOOD}\r\nEOF\r\n)\"")
+        self.assert_allow(self.bash(cmd))
