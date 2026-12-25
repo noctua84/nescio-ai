@@ -199,8 +199,9 @@ def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> tup
             target = a
             break
         i += 1
+    # A bare `cd` goes to the home folder, which the text does not name.
     if not target:
-        return event_cwd, True
+        return UNKNOWN_CWD, True
     # `cd -` is $OLDPWD; `$VAR`, `$(...)` and backticks are decided by the shell.
     if target == "-" or "$" in target or "`" in target:
         return UNKNOWN_CWD, True
@@ -218,8 +219,8 @@ def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> tup
 
 
 def chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
-    """The cwd after ``cd args``. A bare ``cd`` reads as ``event_cwd``; a target that
-    cannot be read from the text gives ``UNKNOWN_CWD``."""
+    """The cwd after ``cd args``. A bare ``cd``, and a target that cannot be read from
+    the text, give ``UNKNOWN_CWD``."""
     return _resolve(cwd, event_cwd, args, powershell)[0]
 
 

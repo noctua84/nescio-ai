@@ -413,9 +413,9 @@ class CwdTrackingBashTest(_TempDirCase):
         expected = "C:/Windows" if os.name == "nt" else "/c/Windows"
         self.assertSamePath(req.cwd, expected)
 
-    def test_bare_cd_falls_back_to_event_cwd(self):
+    def test_bare_cd_makes_the_cwd_unknown(self):
         req = self.one(_bash("cd sub && cd && gh pr create", str(self.root)))
-        self.assertSamePath(req.cwd, self.root)
+        self.assertEqual(req.cwd, pcp.UNKNOWN_CWD)
 
     def test_unknowable_cd_targets_make_the_cwd_unknown(self):
         for cmd in ["cd sub && cd - && gh pr create",

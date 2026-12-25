@@ -232,8 +232,8 @@ backticks does not leak out of the subshell, and a `cd` into a directory that
 does not exist keeps the previous working directory.
 
 A directory the command text does not reveal fails closed: `cd "$VAR"`,
-`cd $(…)`, `cd -`, and a `popd` with no matching `pushd` in the same command
-make the working directory unknown, and the gate denies with a reason saying it
+`cd $(…)`, `cd -`, a bare `cd` (which goes to the home folder), and a `popd`
+with no matching `pushd` in the same command make the working directory unknown, and the gate denies with a reason saying it
 could not tell which repository the command runs in. A later `cd` to an absolute
 literal path resolves it again; a relative one does not. `cd` to a literal path
 first, or run `gh` from the repo directory (`gh -R` does not help). A valid
