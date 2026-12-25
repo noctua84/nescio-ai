@@ -413,13 +413,17 @@ class CwdTrackingBashTest(_TempDirCase):
         expected = "C:/Windows" if os.name == "nt" else "/c/Windows"
         self.assertSamePath(req.cwd, expected)
 
-    def test_unknowable_cd_targets_fall_back_to_event_cwd(self):
-        for cmd in ["cd sub && cd && gh pr create",
-                    "cd sub && cd - && gh pr create",
+    def test_bare_cd_falls_back_to_event_cwd(self):
+        req = self.one(_bash("cd sub && cd && gh pr create", str(self.root)))
+        self.assertSamePath(req.cwd, self.root)
+
+    def test_unknowable_cd_targets_make_the_cwd_unknown(self):
+        for cmd in ["cd sub && cd - && gh pr create",
                     'cd sub && cd "$REPO" && gh pr create',
                     "cd $HOME && gh pr create"]:
             with self.subTest(cmd=cmd):
-                self.assertSamePath(self.one(_bash(cmd, str(self.root))).cwd, self.root)
+                self.assertEqual(self.one(_bash(cmd, str(self.root))).cwd,
+                                 pcp.UNKNOWN_CWD)
 
     def test_cwd_applies_to_each_request(self):
         reqs = pcp.parse(_bash(
@@ -715,6 +719,11 @@ class SubshellCwdScopeTest(_TempDirCase):
         self.assertSamePath(self.cwd_of(cmd), self.root / "sub")
 
 
+def _body_of(command: str) -> str | None:
+    """The parsed ``--body`` value of the one PR request in ``command``."""
+    return pcp.parse(_bash(command, "/x"))[0].body_text
+
+
 class FindOverrideTest(unittest.TestCase):
     def test_absent(self):
         for text in [None, "", "gh pr create --body 'no override here'",
@@ -729,11 +738,14 @@ class FindOverrideTest(unittest.TestCase):
     def test_double_quoted_body(self):
         # TA3 row 17: trailing quote characters are stripped.
         cmd = "gh pr create --body \"QA-Override: user said 'ship it without review'\""
-        self.assertEqual(pcp.find_override(cmd), "user said 'ship it without review")
+        self.assertEqual(pcp.find_override(_body_of(cmd)),
+                         "user said 'ship it without review")
+        self.assertIsNone(pcp.find_override(cmd))  # the raw line is not read
 
     def test_single_quoted_body(self):
         cmd = "gh pr create --title t --body 'QA-Override: user approved the skip'"
-        self.assertEqual(pcp.find_override(cmd), "user approved the skip")
+        self.assertEqual(pcp.find_override(_body_of(cmd)), "user approved the skip")
+        self.assertIsNone(pcp.find_override(cmd))
 
     def test_heredoc_body(self):
         cmd = ("gh pr create --body \"$(cat <<'EOF'\n## Summary\n\n"
@@ -742,8 +754,6 @@ class FindOverrideTest(unittest.TestCase):
 
     def test_trailing_paren_and_eof(self):
         for text, expected in [
-            ('--body "$(echo \'QA-Override: user wants it shipped\')"',
-             "user wants it shipped"),
             ("QA-Override: user wants it shipped EOF", "user wants it shipped"),
             ("QA-Override: user wants it shipped\nEOF\n)\"", "user wants it shipped"),
             ("QA-Override: user wants it shipped EOF)\"", "user wants it shipped"),

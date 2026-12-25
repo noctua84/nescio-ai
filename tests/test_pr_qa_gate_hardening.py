@@ -310,11 +310,17 @@ class OverridePlacementTest(_MainCase):
         self.assert_no_override(cmd)
 
     def test_backstop_request_honours_a_body_override_and_logs_its_kind(self):
-        self.main_allow(self.bash(f'xargs gh pr create --body "QA-Override: {REASON}"'))
+        cmd = ("xargs gh pr create --body \"$(cat <<'EOF'\n"
+               f"QA-Override: {REASON}\nEOF\n)\"")
+        self.main_allow(self.bash(cmd))
         lines = self.override_lines()
         self.assertEqual(len(lines), 1)
         self.assertEqual(lines[0]["kind"], "unparsed")
         self.assertIn(REASON, lines[0]["reason"])
+
+    def test_backstop_request_does_not_read_an_inline_body_override(self):
+        # The backstop does not parse flags, so an inline --body is not read at all.
+        self.assert_no_override(f'xargs gh pr create --body "QA-Override: {REASON}"')
 
 
 # --- Windows Git Bash body-file paths --------------------------------------------

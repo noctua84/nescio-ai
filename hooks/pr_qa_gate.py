@@ -38,6 +38,7 @@ from qa_verdict_store import (
     _git, _rev, append_override, default_base, is_exempt, read_record, resolve_ref,
     locate_store, verify_integrity,
 )
+from shell_text import UNKNOWN_CWD
 
 MIN_REASON = 15
 _LOG_DEPTH = "20"
@@ -76,9 +77,10 @@ def _override(req: PrRequest, raw: str | None) -> tuple[str | None, str | None]:
     """``(valid_reason, short_reason)``. Placeholders count as no override.
 
     Heredoc bodies are blanked by the parser, so the raw command text is searched
-    too, as well as the body file and the MCP body.
+    too, as well as the parsed ``--body`` value, the body file and the MCP body.
     """
-    found = [r for r in (find_override(raw), find_override(req.body_file_text))
+    found = [r for r in (find_override(raw), find_override(req.body_text),
+                         find_override(req.body_file_text))
              if r is not None and not _is_placeholder(r)]
     for reason in found:
         if len(reason) >= MIN_REASON:
@@ -185,6 +187,15 @@ def _check(req: PrRequest, raw: str | None) -> str | None:
     reason, short = _override(req, raw)
     if short is not None and not reason:
         return _short_reason(short)
+    if req.cwd == UNKNOWN_CWD:  # never hand the sentinel to git as a directory
+        if reason:
+            print("pr_qa_gate: override allowed but not logged: the working directory "
+                  "could not be determined", file=sys.stderr)
+            return None
+        return _deny("could not tell which repository this command runs in: its working "
+                     "directory comes from a variable, `cd -` or a `popd` the gate "
+                     "cannot follow (`gh -R` does not help). `cd` to a literal path "
+                     "first, or run `gh` from the repo directory")
     have_git = shutil.which("git") is not None
     store, store_error = locate_store(req.cwd) if have_git else (None, None)
     if reason:  # D3: a valid override allows before any verdict is read

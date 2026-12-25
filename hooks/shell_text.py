@@ -48,8 +48,16 @@ INERT = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "man"
 RUNNERS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "xargs",
                      "pwsh", "powershell", "cmd", "su", "watch", "ssh", "parallel",
                      "invoke-expression", "iex", "invoke-command", "icm"})
-CD_BASH = frozenset({"cd", "pushd"})
-CD_PS = frozenset({"cd", "pushd", "chdir", "sl", "set-location", "push-location"})
+CD_BASH = frozenset({"cd", "pushd", "popd"})
+CD_PS = frozenset({"cd", "pushd", "popd", "chdir", "sl", "set-location", "push-location",
+                   "pop-location"})
+_PUSH = frozenset({"pushd", "push-location"})
+_POP = frozenset({"popd", "pop-location"})
+# The working directory when the command moves it somewhere that cannot be read from
+# the text (`cd "$VAR"`, `cd -`, an untracked `popd`). Never a real path: callers must
+# check for it before handing a cwd to git or the filesystem.
+UNKNOWN_CWD = "\x01UNKNOWN_CWD"
+_STACK_ARG = re.compile(r"^[+-]\d+$")
 
 
 def prog(word: str) -> str:
@@ -178,7 +186,8 @@ def mark_scopes(command: str) -> str:
     return "".join(out)
 
 
-def chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
+def _resolve(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> tuple[str, bool]:
+    """``(new_cwd, moved)``; ``moved`` is False when the target is not a directory."""
     target = None
     i = 0
     while i < len(args):
@@ -190,14 +199,51 @@ def chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
             target = a
             break
         i += 1
-    if not target or target == "-" or "$" in target:
-        return event_cwd
+    if not target:
+        return event_cwd, True
+    # `cd -` is $OLDPWD; `$VAR`, `$(...)` and backticks are decided by the shell.
+    if target == "-" or "$" in target or "`" in target:
+        return UNKNOWN_CWD, True
     target = os.path.expanduser(target)
     if os.name == "nt":
         target = _MSYS_DRIVE.sub(lambda m: m.group(1).upper() + ":/", target)
-    new = os.path.normpath(os.path.join(cwd, target))
+    if cwd == UNKNOWN_CWD:  # only an absolute path can resolve it again
+        if not (os.path.isabs(target) or target.startswith("/")):
+            return cwd, True
+        new = os.path.normpath(target)
+    else:
+        new = os.path.normpath(os.path.join(cwd, target))
     # A failed `cd` leaves the shell where it was, and a `;` chain runs on regardless.
-    return new if os.path.isdir(new) else cwd
+    return (new, True) if os.path.isdir(new) else (cwd, False)
+
+
+def chdir(cwd: str, event_cwd: str, args: list[str], powershell: bool) -> str:
+    """The cwd after ``cd args``. A bare ``cd`` reads as ``event_cwd``; a target that
+    cannot be read from the text gives ``UNKNOWN_CWD``."""
+    return _resolve(cwd, event_cwd, args, powershell)[0]
+
+
+def track_dir(name: str, cwd: str, stack: list[str], event_cwd: str, args: list[str],
+              powershell: bool) -> str:
+    """The cwd after a ``cd`` / ``pushd`` / ``popd`` (or PowerShell equivalent).
+    ``stack`` is the directory stack of the current scope, updated in place."""
+    if name in _POP:
+        # `popd +1`, `popd -n`: not followed. An empty stack is the unseen part of
+        # the session's own stack.
+        return stack.pop() if stack and not args else UNKNOWN_CWD
+    if name not in _PUSH:
+        return chdir(cwd, event_cwd, args, powershell)
+    if any(_STACK_ARG.match(a) for a in args):  # `pushd +1` rotates the stack
+        return UNKNOWN_CWD
+    if not args:  # bare `pushd` swaps the top of the stack with the cwd
+        if stack:
+            stack[-1], cwd = cwd, stack[-1]
+        return cwd
+    new, moved = _resolve(cwd, event_cwd, args, powershell)
+    if moved:  # a failed pushd pushes nothing
+        stack.append(cwd)
+        return new
+    return cwd
 
 
 def native_path(path: str) -> str:

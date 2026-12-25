@@ -14,7 +14,10 @@ Two entry points:
   gate then fails closed, decision D5). Any other exception propagates.
 
 ``PrRequest.body_file_text`` holds the text of ``--body-file`` for gh, and the
-``body`` argument for MCP, so the gate can run ``find_override`` on it either way.
+``body`` argument for MCP; ``PrRequest.body_text`` holds the value of ``--body`` /
+``-b`` (or the ``body=`` field of ``gh api``), so the gate can run ``find_override``
+on each. A request whose ``cwd`` is ``UNKNOWN_CWD`` runs somewhere the command text
+does not reveal (``cd "$VAR"``, ``cd -``, an untracked ``popd``).
 The only I/O is reading ``--body-file``. Stdlib only.
 """
 from __future__ import annotations
@@ -26,9 +29,11 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from shell_text import (  # noqa: E402
-    CD_BASH, CD_PS, CONTINUATION, INERT, RUNNERS, SCOPE_CLOSE, SCOPE_OPEN, chdir,
+    CD_BASH, CD_PS, CONTINUATION, INERT, RUNNERS, SCOPE_CLOSE, SCOPE_OPEN,
     command_word, join_continuations, mark_scopes, native_path, prog, strip_heredocs,
+    track_dir,
 )
+from shell_text import UNKNOWN_CWD  # noqa: E402,F401  (re-exported for callers)
 from shell_write_targets import _split_segments  # noqa: E402
 
 KIND_GH_PR = "gh_pr_create"
@@ -50,14 +55,13 @@ _MCP_TOOL = re.compile(r"^mcp__.+__create_pull_request$")
 # Decision D5: the only text that justifies ParseError.
 _FALLBACK = _PR_CREATE
 _PULLS_ENDPOINT = re.compile(r"(^|/)pulls/?$")
-# The marker counts only as the first text on a line, or as the start of an inline
-# `--body "..."` / `-b '...'` value (optionally via `$(echo ...)`): never mid-prose.
+# The marker counts only as the first text on a line, never mid-prose. An inline
+# `--body "..."` value is read from the parsed argument, not from the raw command line.
 # Up to three leading spaces is paragraph text in Markdown; four or more, or a tab,
 # starts an indented code block, which is documentation like a fenced one.
-_OVERRIDE = re.compile(
-    r"""(?:^ {0,3}|(?:--body|-b)(?:=|[ \t]+)["']?(?:\$\([ \t]*(?:echo|printf)[ \t]+["']?)?)"""
-    r"QA-Override:[ \t]*([^\r\n]*)"
-)
+_OVERRIDE = re.compile(r"^ {0,3}QA-Override:[ \t]*([^\r\n]*)")
+# A body that is exactly `$(echo ...)` / `$(printf ...)`: the one substitution read.
+_ECHO_SUBST = re.compile(r"\A\$\([ \t]*(?:echo|printf)[ \t]+(.*?)[ \t]*\)\Z", re.DOTALL)
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 _OVERRIDE_TAIL = re.compile(r"""(?:[\s"')]|\bEOF)+$""")
@@ -90,6 +94,7 @@ class PrRequest:
     base: str | None = None
     body_file_text: str | None = None
     draft: bool = False
+    body_text: str | None = None
 
 
 def is_candidate(event: dict) -> bool:
@@ -109,9 +114,9 @@ def find_override(text: str | None) -> str | None:
     """Reason from the first ``QA-Override:`` line, or None. May be empty or short.
 
     Only a line that starts with the marker counts (up to three leading spaces, no
-    tab), or an inline ``--body "..."`` value that does. A mention inside prose,
-    backticks, a fenced code block or an indented code block (four or more leading
-    spaces, or a tab) is documentation, not an override.
+    tab). A mention inside prose, backticks, an inline ``--body "..."`` argument of
+    the raw command, a fenced code block or an indented code block (four or more
+    leading spaces, or a tab) is documentation, not an override.
     """
     if not text:
         return None
@@ -176,15 +181,16 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
         return []
     cwd, found = event_cwd, []
     cd_names = CD_PS if powershell else CD_BASH
-    scopes: list[str] = []  # cwd saved at each open paren / backtick
+    stack: list[str] = []  # pushd/popd directory stack of the current scope
+    scopes: list[tuple[str, list[str]]] = []  # (cwd, stack) saved at each open paren
     for seg in segments:
         marker = seg.strip()
         if marker == SCOPE_OPEN:
-            scopes.append(cwd)
+            scopes.append((cwd, list(stack)))
             continue
         if marker == SCOPE_CLOSE:
             if scopes:  # a stray `)` (a `case` pattern) has nothing to restore
-                cwd = scopes.pop()
+                cwd, stack = scopes.pop()
             continue
         try:
             # Read backslashes before ordinary characters as path separators.
@@ -199,7 +205,7 @@ def _scan(command: str, event_cwd: str, *, powershell: bool) -> list[PrRequest]:
         cmd = PurePosixPath(words[idx].replace("\\", "/")).name.lower()
         args = words[idx + 1:]
         if cmd in cd_names:
-            cwd = chdir(cwd, event_cwd, args, powershell)
+            cwd = track_dir(cmd, cwd, stack, event_cwd, args, powershell)
         elif cmd in ("gh", "gh.exe"):
             req = _gh(args, cwd)
             if req is not None:
@@ -256,8 +262,22 @@ def _read_body_file(path: str, cwd: str) -> str | None:
         return None
 
 
+def _body_value(value: str | None) -> str | None:
+    """The body text for ``find_override``. A value that is exactly ``$(echo ...)`` or
+    ``$(printf ...)`` is read as the text it prints; nothing else is evaluated."""
+    if value is None:
+        return None
+    m = _ECHO_SUBST.match(value.strip())
+    if not m:
+        return value
+    try:
+        return " ".join(shlex.split(m.group(1), posix=True))
+    except ValueError:
+        return m.group(1).strip("\"'")
+
+
 def _gh_pr_create(args: list[str], cwd: str) -> PrRequest | None:
-    head = base = body_file = None
+    head = base = body_file = body = None
     draft = False
     i = 0
     while i < len(args):
@@ -276,7 +296,7 @@ def _gh_pr_create(args: list[str], cwd: str) -> PrRequest | None:
             if i < len(args):
                 val = args[i]
                 i += 1
-        elif len(tok) > 2 and tok[0] == "-" and tok[1] in "HBF":
+        elif len(tok) > 2 and tok[0] == "-" and tok[1] in "HBFb":
             name, val = tok[:2], tok[2:]
         if name == "--draft":
             draft = val.lower() != "false"
@@ -288,8 +308,10 @@ def _gh_pr_create(args: list[str], cwd: str) -> PrRequest | None:
             base = val or None
         elif name in ("--body-file", "-F"):
             body_file = val
+        elif name in ("--body", "-b"):
+            body = val
     text = _read_body_file(body_file, cwd) if body_file else None
-    return PrRequest(KIND_GH_PR, cwd, head, base, text, draft)
+    return PrRequest(KIND_GH_PR, cwd, head, base, text, draft, _body_value(body))
 
 
 def _gh_api(args: list[str], cwd: str) -> PrRequest | None:
@@ -327,4 +349,4 @@ def _gh_api(args: list[str], cwd: str) -> PrRequest | None:
         return None
     draft = fields.get("draft", "").lower() == "true"
     return PrRequest(KIND_GH_API, cwd, _bare(fields.get("head")), fields.get("base") or None,
-                     None, draft)
+                     None, draft, _body_value(fields.get("body")))
