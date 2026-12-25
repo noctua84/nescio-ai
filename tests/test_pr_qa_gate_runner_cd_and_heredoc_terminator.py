@@ -267,3 +267,35 @@ class HeredocTerminatorMatchesBashTest(_E2eCase):
         cmd = ("gh pr create --title t --body \"$(cat <<'EOF'\r\n"
                f"Summary\r\n\r\nQA-Override: {GOOD}\r\nEOF\r\n)\"")
         self.assert_allow(self.bash(cmd))
+
+
+# --- A here-string `<<<` is not a heredoc -----------------------------------------
+# `<<<` takes one word and has no body. Read as a heredoc, its word ends the body at a
+# later line, so a `gh pr create` after the here-string is hidden inside that body and
+# the gate allows a PR with no verdict. Only a heredoc's body is PR-fed text, so a
+# here-string carrying `QA-Override:` is not an override source.
+class HereStringIsNotAHeredocTest(_E2eCase):
+
+    def test_here_string_does_not_hide_the_pr_create_after_it(self):
+        for cmd in ('cat <<< "EOF" > out\ngh pr create --fill\nEOF',
+                    'cat <<<EOF > out\ngh pr create --fill\nEOF'):
+            with self.subTest(cmd=cmd):
+                self.assert_deny(self.bash(cmd), MISSING)
+        self.assert_nothing_logged()
+
+    def test_here_string_with_an_override_is_not_a_pr_fed_source(self):
+        cmd = f'gh pr create --title t --body-file - <<< "QA-Override: {GOOD}"'
+        self.assert_deny(self.bash(cmd), MISSING)
+        self.assert_nothing_logged()
+
+    def test_ordinary_heredoc_override_still_allows(self):
+        cmd = (f"gh pr create --title t --body-file - <<'EOF'\n"
+               f"Summary\n\nQA-Override: {GOOD}\nEOF")
+        self.assert_allow(self.bash(cmd))
+        self.assertEqual([ln["reason"] for ln in self.override_lines()], [GOOD])
+
+    def test_here_string_before_a_heredoc_on_the_same_line_does_not_stop_it(self):
+        cmd = (f"cat <<< x && gh pr create --title t --body-file - <<'EOF'\n"
+               f"Summary\n\nQA-Override: {GOOD}\nEOF")
+        self.assert_allow(self.bash(cmd))
+        self.assertEqual([ln["reason"] for ln in self.override_lines()], [GOOD])
