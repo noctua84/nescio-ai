@@ -11,8 +11,8 @@ its own internal callers nor the tests that reach into it as `pl.<name>`
 (`tests/test_promote_learnings*.py`, which use `pl.PROMOTED_BEGIN`, `pl.Unit`,
 `pl._compose_note`, `pl.parse_block_units`, `pl.render_block`,
 `pl.render_units_block`, `pl.existing_provenance`, `pl._BLOCK`) needed to
-change. `scripts/compute_readiness.py` is unaffected: it carries its own
-independent copy of `_split_raw_frontmatter` rather than importing this one.
+change. The raw header split is shared with `scripts/compute_readiness.py`
+through `_wiki_common`.
 
 Two payload shapes land here, matching the two a nomination may carry (ADR
 0007 *Decision 2*, #180 stage 1):
@@ -34,7 +34,7 @@ from pathlib import Path
 
 from _learning_common import content_hash12, priority
 from _marker_block import MarkerBlock, fenced_line_indices, split_lines
-from _wiki_common import yaml_scalar
+from _wiki_common import split_raw_frontmatter, yaml_scalar
 
 # Matches the provenance line this script writes (now inside the managed block),
 # so an existing note's recorded source/date can be read back for the
@@ -352,12 +352,8 @@ def _split_raw_frontmatter(text: str) -> tuple[str, str]:
     ``""`` when no frontmatter block opens at the start (mirrors
     ``_wiki_common.split_frontmatter`` but preserves the raw text verbatim).
     """
-    if not text.startswith("---\n"):
-        return "", text
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return "", text
-    return text[: end + 5], text[end + 5:]
+    frontmatter, rest, _ = split_raw_frontmatter(text)
+    return frontmatter, rest
 
 
 def _top_level_key(ln: str) -> str | None:
