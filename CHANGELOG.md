@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.13.0](https://github.com/noctua84/nescio-ai/compare/v1.12.0...v1.13.0) (2026-12-26)
+
+
+### Features
+
+* mandatory QA verdict before any PR (pre-PR QA gate) ([#304](https://github.com/noctua84/nescio-ai/issues/304)) ([0aabbef](https://github.com/noctua84/nescio-ai/commit/0aabbefff0928089b99cbc6dbf4ad66d74e7d5a1))
+* raise module tripwire to 600 lines ([#301](https://github.com/noctua84/nescio-ai/issues/301)) ([fd75f91](https://github.com/noctua84/nescio-ai/commit/fd75f9182048e7ca2768ca1b1acd2240141212ba))
+
+
+### Bug Fixes
+
+* stop the review exhausting its turn budget on large PRs ([#306](https://github.com/noctua84/nescio-ai/issues/306)) ([e2bb9c3](https://github.com/noctua84/nescio-ai/commit/e2bb9c325e74a27af867d58de702053576dd398c))
+
 ## [1.12.0](https://github.com/noctua84/nescio-ai/compare/v1.11.0...v1.12.0) (2026-12-23)
 
 
