@@ -76,6 +76,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -87,6 +88,7 @@ import _repo_registry as repo_registry  # noqa: E402
 import record_stop as rs  # noqa: E402
 from _learning_common import guard_brain, parse_ledger  # noqa: E402
 from _marker_block import MarkerBlock  # noqa: E402
+from _wiki_common import split_raw_frontmatter as _split_raw_frontmatter  # noqa: E402
 
 # Path normalisation and repo attribution live in `_trail_scope`, so every tool
 # that has to decide which repo a trail belongs to buckets it identically. On the
@@ -382,28 +384,7 @@ def render_block(stats: dict) -> str:
 
 # ── file composition (the invariant lives here) ────────────────────────────
 
-def _split_raw_frontmatter(text: str) -> tuple[str, str]:
-    """Split `text` into (frontmatter, rest), preserving both verbatim.
-
-    Mirrors `promote_learnings._split_raw_frontmatter`: the frontmatter keeps its
-    enclosing `---` lines and trailing newline, and is `""` when none opens the
-    file.
-
-    LF-delimited frontmatter only. A CRLF file therefore reports "no
-    frontmatter" and its `last_updated` is left alone — which is the safe
-    outcome, not a gap: `_bump_last_updated` rejoins with `\\n`, so firing it on
-    CRLF frontmatter would rewrite those bytes outside the markers, and the
-    invariant forbids that far more strongly than it requires a date bump.
-    """
-    if not text.startswith("---\n"):
-        return "", text
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return "", text
-    return text[: end + 5], text[end + 5:]
-
-
-def _bump_last_updated(fm_raw: str, today: str) -> str:
+def _bump_last_updated(fm_raw: str, today: str, newline: str) -> str:
     """Replace only the `last_updated:` line in `fm_raw`; keep every other byte.
 
     A targeted field replacement, never a frontmatter rewrite: extra keys, key
@@ -414,15 +395,16 @@ def _bump_last_updated(fm_raw: str, today: str) -> str:
     """
     if not fm_raw:
         return fm_raw
-    lines = fm_raw.splitlines()
-    for i, line in enumerate(lines):
-        if line.split(":", 1)[0].strip() == "last_updated" and ":" in line:
-            lines[i] = f"last_updated: {today}"
-            return "\n".join(lines) + "\n"
-    if lines and lines[-1].strip() == "---":
-        lines.insert(len(lines) - 1, f"last_updated: {today}")
-        return "\n".join(lines) + "\n"
-    return fm_raw
+    # Keep the existing terminator even in a mixed-ending header. Use the
+    # opener's ending only when inserting a new line.
+    field = f"last_updated: {today}"
+    updated, count = re.subn(r"^last_updated[ \t]*:[^\r\n]*", field, fm_raw,
+                             count=1, flags=re.MULTILINE)
+    if count:
+        return updated
+    lines = fm_raw.splitlines(keepends=True)
+    lines.insert(-1, field + newline)
+    return "".join(lines)
 
 
 def compose(
@@ -462,6 +444,9 @@ def compose(
     if kind == "malformed":
         return None, f"malformed:{reason}"
 
+    # Match the first line for new text without translating any existing prose.
+    newline = "\r\n" if existing_text.partition("\n")[0].endswith("\r") else "\n"
+    block = block.replace("\n", newline)
     if kind == "ok":
         start, stop = _BLOCK.span(existing_text)
         merged = existing_text[:start] + block + existing_text[stop:]
@@ -471,16 +456,16 @@ def compose(
         # `\r` as well as `\n`: with newline="" on the read a CRLF file arrives
         # with its terminators intact, and a lone `\r` is a line ending too.
         if prefix and not prefix.endswith(("\n", "\r")):
-            prefix += "\n"
-        merged = prefix + "\n" + block
+            prefix += newline
+        merged = prefix + newline + block
         disposition = "appended"
 
     # Bump last_updated only if something else actually changed, so re-running on
     # an unchanged trail leaves the file byte-identical instead of churning it.
     if merged == existing_text:
         return merged, disposition
-    fm_raw, rest = _split_raw_frontmatter(merged)
-    return _bump_last_updated(fm_raw, today) + rest, disposition
+    fm_raw, rest, ending = _split_raw_frontmatter(merged)
+    return _bump_last_updated(fm_raw, today, ending) + rest, disposition
 
 
 def plan_repo(stats: dict, memory_root: Path, today: str) -> dict:

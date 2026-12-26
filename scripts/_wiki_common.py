@@ -149,6 +149,18 @@ def _unquote_scalar(v: str) -> str:
     return v
 
 
+def split_raw_frontmatter(text: str) -> tuple[str, str, str]:
+    """Return the complete header, body and opening line ending without translation.
+
+    Readiness and promotion both need the original delimiters and all the
+    intervening bytes. Only whole delimiter lines count.
+    """
+    header = re.match(r"---(\r?\n).*?^---\r?\n", text, re.MULTILINE | re.DOTALL)
+    if not header:
+        return "", text, "\n"
+    return header[0], text[header.end():], header[1]
+
+
 def split_frontmatter(text: str) -> tuple[dict[str, object], str]:
     """Split a note into (frontmatter dict, body).
 
