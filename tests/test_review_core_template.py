@@ -26,12 +26,18 @@ RESOLVE_STEP = "Resolve PR context"
 CHECKOUT_STEP = "Checkout PR head"
 RESTORE_STEP = "Restore base-branch Claude configuration"
 SNAPSHOT_STEP = "Snapshot review state"
+CONTEXT_STEP = "Write review context"
+DIFFBASE_STEP = "Resolve diff base"
 SCRUB_STEP = "Prune staged files before upload"
 UPLOAD_STEP = "Upload staged review"
 DOWNLOAD_STEP = "Download staged review"
 PUBLISH_STEP = "Publish review comments"
 LEARNING_CHECKOUT_STEP = "Check out base branch for review-learning PRs"
 GATE_STEP = "Submit formal review based on Claude's verdict"
+
+# GitHub rejects an expression longer than this ("Exceeded max expression
+# length"), and treats any input string that contains `${{` as one expression.
+MAX_EXPRESSION_LENGTH = 21000
 
 # The full, exact allow-list Claude is meant to hold: read-only GitHub CLI
 # calls, read-only git, `cat`, and the file tools it stages comments with.
@@ -170,6 +176,125 @@ class AllowedToolsTest(_CoreBase):
                     self.assertNotIn(tool, entry)
 
 
+class DisallowedToolsTest(_CoreBase):
+    """Sub-agents need no permission, so only `--disallowed-tools` removes them."""
+
+    def _disallowed(self):
+        args = self._claude_step()["with"]["claude_args"]
+        m = re.search(r'--disallowed-tools\s+"([^"]*)"', args)
+        self.assertIsNotNone(m, "claude_args has no --disallowed-tools \"...\" value")
+        return {t.strip() for t in m.group(1).split(",")}
+
+    def test_sub_agent_and_background_task_tools_are_disallowed(self):
+        self.assertTrue({"Agent", "Task", "TaskOutput"} <= self._disallowed())
+
+    def test_nothing_allowed_is_also_disallowed(self):
+        self.assertFalse(self._disallowed() & EXPECTED_ALLOWED_TOOLS)
+
+
+class DiffBaseStepTest(_CoreBase):
+    def test_runs_after_checkout_and_before_claude(self):
+        i = self._named_index(DIFFBASE_STEP, "review")
+        self.assertGreater(i, self._named_index(CHECKOUT_STEP, "review"))
+        self.assertLess(i, self._claude_index())
+
+    def test_has_an_id_the_context_step_reads(self):
+        # The prompt cannot interpolate the diff base (it holds no
+        # expression); the context step carries it to Claude instead.
+        step = self._named_step(DIFFBASE_STEP)
+        self.assertEqual(step.get("id"), "diffbase")
+        self.assertEqual(self._named_step(CONTEXT_STEP)["env"]["DIFF_BASE"],
+                         "${{ steps.diffbase.outputs.diff_base }}")
+
+    def test_inputs_arrive_through_env_only(self):
+        step = self._named_step(DIFFBASE_STEP)
+        self.assertNotIn("${{", step["run"])
+        self.assertEqual(
+            step.get("env"),
+            {"BASE_SHA": "${{ steps.pr.outputs.base_sha }}",
+             "HEAD_SHA": "${{ steps.pr.outputs.head_sha }}"})
+
+    def test_holds_no_token_and_cannot_be_skipped(self):
+        step = self._named_step(DIFFBASE_STEP)
+        self.assertNotIn("GH_TOKEN", step.get("env", {}))
+        self.assertNotIn("if", step)
+        self.assertNotIn("continue-on-error", step)
+
+
+class ContextStepTest(_CoreBase):
+    """The prompt holds no expression, so its values travel in a file."""
+
+    EXPECTED_ENV = {
+        "PR_NUMBER": "${{ steps.pr.outputs.number }}",
+        "TITLE": "${{ steps.pr.outputs.title }}",
+        "AUTHOR": "${{ steps.pr.outputs.user }}",
+        "BASE_REF": "${{ steps.pr.outputs.base_ref }}",
+        "HEAD_REF": "${{ steps.pr.outputs.head_ref }}",
+        "BASE_SHA": "${{ steps.pr.outputs.base_sha }}",
+        "HEAD_SHA": "${{ steps.pr.outputs.head_sha }}",
+        "DIFF_BASE": "${{ steps.diffbase.outputs.diff_base }}",
+        "TODAY": "${{ steps.pr.outputs.today }}",
+        "REPOSITORY": "${{ github.repository }}",
+        "EVENT_NAME": "${{ github.event_name }}",
+        "MAX_TURNS": "${{ inputs.max_turns }}",
+    }
+
+    def test_runs_after_diffbase_and_snapshot_and_before_claude(self):
+        # After the snapshot: its script clears /tmp/review-state first.
+        i = self._named_index(CONTEXT_STEP, "review")
+        self.assertGreater(i, self._named_index(DIFFBASE_STEP, "review"))
+        self.assertGreater(i, self._named_index(SNAPSHOT_STEP, "review"))
+        self.assertLess(i, self._claude_index())
+
+    def test_env_carries_every_value_the_prompt_used_to_interpolate(self):
+        self.assertEqual(self._named_step(CONTEXT_STEP).get("env"), self.EXPECTED_ENV)
+
+    def test_inputs_arrive_through_env_only(self):
+        self.assertNotIn("${{", self._named_step(CONTEXT_STEP)["run"])
+
+    def test_fails_hard_and_holds_no_token(self):
+        step = self._named_step(CONTEXT_STEP)
+        self.assertNotIn("GH_TOKEN", step.get("env", {}))
+        self.assertNotIn("if", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertIn("set -euo pipefail", step["run"])
+
+    def test_writes_the_file_the_prompt_reads(self):
+        self.assertIn("context.txt", self._named_step(CONTEXT_STEP)["run"])
+        self.assertIn("/tmp/review-state", self._named_step(CONTEXT_STEP)["run"])
+
+
+class ExpressionLengthTest(_CoreBase):
+    """GitHub caps an expression at 21,000 characters and treats a whole input
+    string that contains `${{` as one expression: the review prompt once grew
+    past it and the workflow was rejected outright."""
+
+    def _strings(self, node, where="$"):
+        if isinstance(node, str):
+            yield where, node
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                yield from self._strings(v, f"{where}.{k}")
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                yield from self._strings(v, f"{where}[{i}]")
+
+    def test_no_string_holding_an_expression_reaches_the_limit(self):
+        checked = 0
+        for where, value in self._strings(self.doc):
+            if "${{" in value:
+                checked += 1
+                with self.subTest(where=where):
+                    self.assertLess(len(value), MAX_EXPRESSION_LENGTH)
+        self.assertGreater(checked, 10, "walker found too few expression strings")
+
+    def test_walker_sees_a_long_expression_string(self):
+        # Guards the guard: a long prompt with one expression must be caught.
+        doc = {"jobs": {"j": {"steps": [{"with": {"prompt": "x" * 30000 + "${{ a }}"}}]}}}
+        long = [w for w, v in self._strings(doc) if "${{" in v and len(v) >= MAX_EXPRESSION_LENGTH]
+        self.assertEqual(long, ["$.jobs.j.steps[0].with.prompt"])
+
+
 class LearningStepTest(_CoreBase):
     def test_runs_in_publish_job_after_publish_step(self):
         # Never in the job that runs Claude: it holds the contents:write token.
@@ -227,6 +352,69 @@ class PromptTest(_CoreBase):
     def _prompt(self):
         return self._claude_step()["with"]["prompt"]
 
+    def test_contains_no_expression(self):
+        # One `${{` makes GitHub evaluate the whole prompt as a single
+        # expression, which is capped at 21,000 characters.
+        self.assertNotIn("${{", self._prompt())
+
+    def test_reads_the_context_file_first(self):
+        prompt = self._prompt()
+        self.assertIn("cat /tmp/review-state/context.txt", prompt)
+        self.assertLess(prompt.find("context.txt"), prompt.find("## Turn budget"))
+        # `cat` is how it reads the file, so it must be allowed.
+        self.assertIn("Bash(cat:*)", EXPECTED_ALLOWED_TOOLS)
+
+    def test_explains_every_key_the_context_step_writes(self):
+        prompt = self._prompt()
+        for key in ("pr_number", "repository", "trigger", "title", "author",
+                    "base_ref", "head_ref", "base_sha", "head_sha",
+                    "diff_base", "today", "max_turns"):
+            with self.subTest(key=key):
+                self.assertIn(f"`{key}`", prompt)
+
+    def test_marks_title_author_and_head_ref_as_untrusted(self):
+        prompt = self._prompt()
+        untrusted = prompt.split("UNTRUSTED PR data", 1)[0].splitlines()[-1]
+        for key in ("title", "author", "head_ref"):
+            with self.subTest(key=key):
+                self.assertIn(f"`{key}`", untrusted)
+
+    def test_diff_uses_the_precomputed_base_not_a_triple_dot(self):
+        prompt = self._prompt()
+        self.assertIn("`git diff <diff_base> <head_sha>`", prompt)
+        self.assertIn("`git log --oneline <diff_base>..<head_sha>`", prompt)
+        self.assertIn("`diff_base` and `head_sha` values from the context", prompt)
+        self.assertNotIn("base_sha>...", prompt)
+        self.assertNotIn("git diff <base_sha>", prompt)
+
+    def test_turn_budget_section_comes_before_state_discovery(self):
+        prompt = self._prompt()
+        budget = prompt.find("## Turn budget")
+        self.assertNotEqual(budget, -1, "prompt has no turn-budget section")
+        self.assertLess(budget, prompt.find("### State Discovery"))
+        section = prompt[budget:prompt.find("### State Discovery")]
+        self.assertIn("`max_turns`", section)
+        self.assertIn("`max_turns` minus 10", section)
+
+    def test_turn_budget_forbids_sub_agents_and_waiting(self):
+        budget = self._prompt().split("## Turn budget", 1)[1].split("## CRITICAL", 1)[0]
+        self.assertIn("Sub-agents and background tasks", budget)
+        self.assertIn("Never wait", budget)
+
+    def test_turn_budget_forbids_creating_folders(self):
+        # `mkdir` is denied, and it once cost a turn: `Write` makes the folders.
+        budget = self._prompt().split("## Turn budget", 1)[1].split("## CRITICAL", 1)[0]
+        self.assertIn("Do not create folders.", budget)
+        self.assertIn("`Write` creates any missing parent", budget)
+
+    def test_stages_a_provisional_fail_closed_review_after_step_1(self):
+        prompt = self._prompt()
+        self.assertIn("PROVISIONAL `/tmp/review-outbox/review.md`", prompt)
+        budget = prompt.split("## Turn budget", 1)[1].split("## CRITICAL", 1)[0]
+        self.assertIn("<!-- claude-verdict: CHANGES_REQUESTED -->", budget)
+        step1 = prompt.split("## Step 1:", 1)[1].split("## Step 2:", 1)[0]
+        self.assertIn("PROVISIONAL", step1)
+
     def test_step_4b_before_step_5(self):
         prompt = self._prompt()
         i4b = prompt.find("## Step 4b")
@@ -276,7 +464,9 @@ class StepOrderTest(_CoreBase):
             self._named_index(RESOLVE_STEP, "review"),
             self._named_index(CHECKOUT_STEP, "review"),
             self._named_index(RESTORE_STEP, "review"),
+            self._named_index(DIFFBASE_STEP, "review"),
             self._named_index(SNAPSHOT_STEP, "review"),
+            self._named_index(CONTEXT_STEP, "review"),
             self._claude_index(),
             self._named_index(SCRUB_STEP, "review"),
             self._named_index(UPLOAD_STEP, "review"),
