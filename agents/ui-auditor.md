@@ -77,7 +77,7 @@ The orchestrator hands you these. If any is missing, return `BLOCKED` and name i
 1. **Pin the target.** `COMMON=$(git rev-parse --path-format=absolute --git-common-dir)`.
    Create the run directory `$COMMON/nescio-qa/ui/<YYYY-MM-DD-HHMM>-<topic>/`; it is
    untracked. If it already exists, add `-2`; never write into an existing run.
-   Create your scratch area with `SCRATCH=$(mktemp -d)` and note the exact path.
+   Create scratch with `SCRATCH=$(mktemp -d)`; note the path for cleanup, report its basename.
 2. **Dependencies.** Never run `npm install` in the product repo. If the product's
    own dependencies are missing, return `BLOCKED`. Install `playwright`,
    `pixelmatch` and `pngjs` with `npm install --prefix "$SCRATCH"`, or reuse the
@@ -88,38 +88,48 @@ The orchestrator hands you these. If any is missing, return `BLOCKED` and name i
    dev-server command from `git rev-parse --show-toplevel`. For an as-is URL the
    orchestrator must say which checkout serves it; if it names another, or cannot
    say, return `BLOCKED`.
-4. **Port.** Before starting, check the port is free (`netstat -ano | grep ":<port> "`
-   on Windows, `lsof -i :<port>` elsewhere). If it is held, return `BLOCKED`.
+4. **Port.** Before starting, check the port is free (`netstat -ano | awk '$2 ~ /:<port>$/'`
+   on Windows, local-address column only; `lsof -i :<port>` elsewhere). If it is held,
+   return `BLOCKED`.
 
 ## Process Lifecycle
 
 You start at most one server and stop exactly that one.
 
 - **Start, Windows.** `$!` in Git Bash is an MSYS PID, not the Windows PID, so
-  start through PowerShell and have it write the real root PID to a file. Detach
-  PowerShell's stdio: a child inherits it, and a `$(…)` capture would block until
-  the server exits.
+  start through PowerShell and have it write the real root PID to a file. Write
+  `<command>` to `$SCRATCH/start.cmd` and start that, which avoids nested-quote
+  escaping. Detach PowerShell's stdio: a child inherits it, and a `$(…)` capture
+  would block until the server exits.
   ```bash
   W=$(cygpath -w "$SCRATCH"); T=$(cygpath -w "$(git rev-parse --show-toplevel)")
-  powershell.exe -NoProfile -Command "(Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','<command>' -WorkingDirectory '$T' -RedirectStandardOutput '$W\server.out' -RedirectStandardError '$W\server.err' -PassThru -WindowStyle Hidden).Id | Set-Content -Encoding ascii '$W\root.pid'" </dev/null >/dev/null 2>&1
+  powershell.exe -NoProfile -Command "(Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','$W\start.cmd' -WorkingDirectory '$T' -RedirectStandardOutput '$W\server.out' -RedirectStandardError '$W\server.err' -PassThru -WindowStyle Hidden).Id | Set-Content -Encoding ascii '$W\root.pid'" </dev/null >/dev/null 2>&1
   ```
-- **Start, elsewhere.** `setsid sh -c '<command>' >"$SCRATCH/server.out" 2>&1 </dev/null &`
-  then record `$!`; it leads a new process group.
+- **Start, elsewhere.** Write `<command>` to `$SCRATCH/start.sh`. In one Bash call,
+  start it as leader of its own process group and record `$!` with its identity
+  (`<run>` is your store run directory). macOS has no `setsid`; `set -m` (job
+  control) gives the same group. If `ps -o pgid= -p $P` is not `$P`, `kill -TERM $P`
+  and return `BLOCKED`.
+  ```bash
+  command -v setsid >/dev/null && L=setsid || set -m
+  $L sh "$SCRATCH/start.sh" >"$SCRATCH/server.out" 2>&1 </dev/null &
+  P=$!; echo "$P|$(ps -o lstart= -p $P)" >"<run>/server.pid"
+  ```
 - **Record it.** Before the first flow runs, write the PID and its identity to
   `server.pid` in your store run directory, so the orchestrator can recover a run
   that dies mid-way. A PID alone is not safe: Windows reuses them within minutes.
   The identity is `<pid>|<start time>|<process name>`, never the command line.
-  Windows, again with stdio detached and no `$(…)` capture (`$S` is the
-  Windows-form path of the file):
+  Windows, stdio detached, no `$(…)` capture (`$S` is the Windows-form file path):
   ```bash
   powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'ProcessId=<pid>' | ForEach-Object { '{0}|{1:o}|{2}' -f \$_.ProcessId,\$_.CreationDate,\$_.Name } | Set-Content -Encoding ascii '$S'" </dev/null >/dev/null 2>&1
   ```
-  Elsewhere, write the same shape with
-  `echo "<pid>|$(ps -o lstart= -p <pid>)|$(ps -o comm= -p <pid>)"`.
+  Elsewhere the name is not stable (`setsid`, `sh` and the server binary exec one
+  another), so the identity is `<pid>|<start time>` (`ps -o lstart=`, as in the
+  Start call) plus a group ID equal to the PID.
 - **Verify before any kill.** Read the identity again the same way into a scratch
-  file and compare it with `server.pid`. Kill only on an exact match. On a mismatch
-  or a missing process, the PID is stale: do not kill, report it, and check only
-  that the port is free.
+  file and compare it with `server.pid`; elsewhere `ps -o pgid=` must also still equal
+  the PID. Kill only on an exact match. On a mismatch or a missing process, the PID
+  is stale: do not kill, report it, and check only that the port is free.
 - **Wait for readiness.** Poll the URL until it answers, up to two minutes. If it
   never does, stop the server and return `BLOCKED` with the redacted log tail.
 - **Stop, Windows.** After the identity check, `MSYS_NO_PATHCONV=1 taskkill /T /F /PID <pid>`; without the
