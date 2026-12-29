@@ -86,9 +86,11 @@ def _drop_bullet(section: str, lead: str) -> str:
     return "".join(out)
 
 
-# `ps -o` fields that name a process without its arguments. `args`, `cmd` and
-# `command` carry the full command line, which can hold tokens.
-PS_IDENTITY_FIELDS = {"pid", "lstart", "comm"}
+# `ps -o` fields a POSIX identity may read. `args`, `cmd` and `command` carry
+# the full command line, which can hold tokens. `comm` is excluded too: setsid,
+# sh and the server binary exec one another, so the name changes after start
+# and a name check would never match at stop (the server would leak).
+PS_IDENTITY_FIELDS = {"pid", "lstart", "pgid"}
 
 
 def _assert_identity_excludes_command_line(case: unittest.TestCase, text: str) -> None:
@@ -99,17 +101,69 @@ def _assert_identity_excludes_command_line(case: unittest.TestCase, text: str) -
 
 
 def _assert_pid_identity_recorded(case: unittest.TestCase, lifecycle: str) -> None:
-    """``server.pid`` holds ``<pid>|<start time>|<process name>``, never the command line."""
+    """``server.pid`` holds ``<pid>|<start time>|<process name>`` on Windows and
+    ``<pid>|<start time>`` plus a group ID equal to the PID on POSIX; never the
+    command line, and never a POSIX process name."""
     record = _lead_bullet(lifecycle, "Record it.")
     case.assertTrue(record, "no **Record it.** bullet in Process Lifecycle")
     case.assertIn("server.pid", record)
-    case.assertIn("<pid>|<start time>|<process name>", record)
+    case.assertIn("<pid>|<start time>|<process name>", record)  # Windows shape
     case.assertRegex(record, r"(?i)never the command line")
     for field in ("_.ProcessId", "_.CreationDate", "_.Name"):  # Windows identity
         case.assertIn(field, record)
-    case.assertIn("ps -o lstart=", record)  # elsewhere: start time ...
-    case.assertIn("ps -o comm=", record)  # ... and the bare process name
+    case.assertIn("`<pid>|<start time>`", record)  # POSIX shape: no name field
+    case.assertIn("ps -o lstart=", record)
+    case.assertRegex(record, r"(?i)elsewhere the name is not stable")
+    case.assertRegex(record, r"(?i)group id equal to the pid")
     _assert_identity_excludes_command_line(case, lifecycle)
+
+
+def _assert_posix_start(case: unittest.TestCase, lifecycle: str) -> None:
+    """POSIX start: script file in ``$SCRATCH``, its own process group (``setsid``,
+    or ``set -m`` on macOS), and ``$!`` recorded with its start time in the same
+    call, then the group ID checked against the PID."""
+    start = _lead_bullet(lifecycle, "Start, elsewhere.")
+    case.assertTrue(start, "no **Start, elsewhere.** bullet in Process Lifecycle")
+    case.assertIn("`$SCRATCH/start.sh`", start)
+    case.assertIn('sh "$SCRATCH/start.sh"', start)
+    case.assertRegex(start, r"(?i)leader of its own process group")
+    case.assertRegex(start, r"(?i)macos has no `setsid`; `set -m`")
+    case.assertIn("command -v setsid >/dev/null && L=setsid || set -m", start)
+    case.assertIn("</dev/null &", start)
+    case.assertRegex(start, r"(?i)in one bash call")
+    case.assertIn('P=$!; echo "$P|$(ps -o lstart= -p $P)" >"<run>/server.pid"', start)
+    m = re.search(r"If `ps -o pgid= -p \$P` is not `\$P`, `kill -TERM \$P`\s+and return `BLOCKED`",
+                  start)
+    case.assertIsNotNone(m, "POSIX start does not check the group ID equals the PID")
+
+
+def _assert_windows_start_detached(case: unittest.TestCase, lifecycle: str) -> None:
+    """The PowerShell start reads its PID from a file and detaches all three stdio
+    handles: the server inherits PowerShell's stdout, so without ``>/dev/null
+    2>&1`` the Bash call blocks until the server exits."""
+    line = next((ln for ln in lifecycle.splitlines()
+                 if "powershell" in ln.lower() and "Start-Process" in ln), "")
+    case.assertTrue(line, "no PowerShell Start-Process invocation")
+    case.assertRegex(line, r"\.pid'")
+    case.assertIn(r"'$W\start.cmd'", line)  # started from a script file in $SCRATCH
+    case.assertTrue(line.rstrip().endswith("</dev/null >/dev/null 2>&1"), line)
+
+
+def _assert_never_kills_by_name_or_port(case: unittest.TestCase, lifecycle: str) -> None:
+    case.assertNotRegex(lifecycle, r"(?i)taskkill[^\n]*/IM\b")
+    case.assertNotRegex(lifecycle, r"\b(pkill|killall|fuser)\b")
+    flat = " ".join(lifecycle.split())
+    case.assertRegex(flat, r"(?i)never by process name and never by port owner")
+    case.assertRegex(flat, r"(?i)still held afterwards, report it; do not kill whatever holds it")
+
+
+def _assert_cleanup_on_every_exit(case: unittest.TestCase, lifecycle: str) -> None:
+    rule = next((b for b in _bullets(lifecycle) if "every exit path" in b.lower()), "")
+    case.assertTrue(rule, "no lifecycle rule covers every exit path")
+    lower = rule.lower()
+    case.assertIn("stop the server", lower)
+    case.assertIn("remove `$scratch`", lower)
+    case.assertIn("`BLOCKED` included", rule)
 
 
 def _assert_kill_gated_on_identity(case: unittest.TestCase, lifecycle: str) -> None:
@@ -126,25 +180,48 @@ def _assert_kill_gated_on_identity(case: unittest.TestCase, lifecycle: str) -> N
     case.assertRegex(lower, r"do not kill")
     case.assertIn("report", lower)
     case.assertRegex(lower, r"only[^.]*port is free")
+    # POSIX re-check carries the group ID too, not only the start time.
+    case.assertRegex(verify, r"elsewhere `ps -o pgid=` must also still\s+equal\s+the PID")
+    case.assertLess(verify.find("pgid"), lower.find("kill only on an exact match"))
     for lead in ("Stop, Windows.", "Stop, elsewhere."):
         stop = _lead_bullet(lifecycle, lead)
         case.assertTrue(stop, f"no **{lead}** bullet")
         case.assertRegex(stop.lower(), r"after the identity check", lead)
         case.assertLess(bullets.index(verify), bullets.index(stop), lead)
+    stop = _lead_bullet(lifecycle, "Stop, elsewhere.")
+    case.assertLess(_pos(case, stop, "kill -TERM -- -<pid>"), _pos(case, stop, "kill -KILL -- -<pid>"))
 
 
 def _assert_recovery_gated_on_identity(case: unittest.TestCase, para: str) -> None:
-    """The orchestrator re-checks start time and name before it kills a recovered PID."""
+    """The orchestrator re-checks the identity before it kills a recovered PID:
+    start time and name on Windows, start time and a group ID equal to the PID
+    on POSIX. It escalates TERM to KILL and kills nothing on a mismatch."""
     lower = para.lower()
     case.assertIn("server.pid", para)
     case.assertIn("<pid>|<start>|<name>", para)
-    m = re.search(r"kill only if[^.;]*same start time and name", lower)
-    case.assertIsNotNone(m, "recovery does not gate the kill on start time and name")
-    for kill in ("taskkill", "kill -TERM"):
-        case.assertLess(m.start(), _pos(case, para, kill), kill)
+    case.assertIn("(POSIX: `<pid>|<start>`)", para)
+    win = re.search(r"kill only if[^.;]*same start time and name", lower)
+    case.assertIsNotNone(win, "recovery does not gate the Windows kill on start time and name")
+    posix = re.search(r"on posix, the same start time and a process group id equal to the pid"
+                      r" \(`ps -o lstart=,pgid=`\)", lower)
+    case.assertIsNotNone(posix, "recovery does not gate the POSIX kill on start time and group")
+    for kill in ("taskkill", "kill -TERM -- -<pid>", "kill -KILL -- -<pid>"):
+        at = _pos(case, para, kill)
+        case.assertLess(win.start(), at, kill)
+        case.assertLess(posix.start(), at, kill)
+    case.assertLess(para.find("kill -TERM"), para.find("kill -KILL"))
     case.assertRegex(lower, r"on a mismatch kill nothing")
     case.assertIn("stale pid", lower)
     _assert_identity_excludes_command_line(case, para)
+
+
+def _assert_recovery_reads_its_own_run(case: unittest.TestCase, para: str) -> None:
+    """Recovery reads ``server.pid`` from the run this dispatch created, never an
+    older run whose PID may since have been reused."""
+    m = re.search(r"read `server\.pid` from the run directory under `<common-dir>/nescio-qa/ui/`"
+                  r" that this dispatch's return names \(else the newest it created\),"
+                  r" never an older run", para)
+    case.assertIsNotNone(m, "recovery does not pin server.pid to this dispatch's run")
 
 
 EXPECTED_TOOLS = {"Read", "Write", "Bash", "Grep", "Glob"}
@@ -228,12 +305,14 @@ class UiAuditorCharterTest(unittest.TestCase):
         self.assertIn("Start-Process", self.lifecycle)
         self.assertIn("-PassThru", self.lifecycle)
 
-    def test_windows_start_writes_pid_to_a_file_with_stdin_detached(self):
-        line = next((ln for ln in self.lifecycle.splitlines()
-                     if "powershell" in ln.lower() and "Start-Process" in ln), "")
-        self.assertTrue(line, "no PowerShell Start-Process invocation")
-        self.assertRegex(line, r"\.pid'")
-        self.assertIn("</dev/null", line)
+    def test_windows_start_writes_pid_to_a_file_with_all_stdio_detached(self):
+        _assert_windows_start_detached(self, self.lifecycle)
+
+    def test_posix_start_leads_its_own_group_with_a_macos_fallback(self):
+        _assert_posix_start(self, self.lifecycle)
+
+    def test_server_and_scratch_are_cleaned_up_on_every_exit_path(self):
+        _assert_cleanup_on_every_exit(self, self.lifecycle)
 
     def test_no_powershell_command_substitution_captures_the_pid(self):
         # A `$(powershell ...)` capture blocks until the server exits.
@@ -242,10 +321,10 @@ class UiAuditorCharterTest(unittest.TestCase):
     def test_windows_stop_is_tree_kill_by_pid_with_pathconv_disabled(self):
         self.assertIn("MSYS_NO_PATHCONV=1 taskkill /T /F /PID", self.lifecycle)
 
-    def test_never_kills_by_process_name(self):
+    def test_never_kills_by_process_name_or_port_owner(self):
         self.assertNotRegex(self.text, r"(?i)taskkill[^\n]*/IM\b")
         self.assertNotRegex(self.text, r"\b(pkill|killall)\b")
-        self.assertRegex(self.lifecycle, r"(?i)never by process name")
+        _assert_never_kills_by_name_or_port(self, self.lifecycle)
 
     def test_pid_is_recorded_in_server_pid(self):
         self.assertIn("server.pid", self.lifecycle)
@@ -380,9 +459,25 @@ class OrchestratorStep2aTest(unittest.TestCase):
         self.assertIn(".sisyphus/design/", self.step2a)
         self.assertIn("get_variable_defs", self.step2a)
 
-    def test_recovery_reverifies_start_time_and_name_before_killing(self):
+    def test_recovery_reverifies_start_time_and_name_or_group_before_killing(self):
         _assert_recovery_gated_on_identity(
             self, _paragraph_with(self, self.step2a, "server.pid"))
+
+    def test_recovery_reads_server_pid_from_this_dispatchs_run_only(self):
+        _assert_recovery_reads_its_own_run(
+            self, _paragraph_with(self, self.step2a, "server.pid"))
+
+    def test_recovery_posix_identity_matches_the_charters_two_fields(self):
+        charter = _lead_bullet(_section(_read("ui-auditor"), "## Process Lifecycle", "## "),
+                               "Record it.")
+        for where, text in (("charter", charter), ("orchestrator", self.flat)):
+            with self.subTest(where=where):
+                shape = re.search(r"POSIX[^`]*`(<pid>\|<[^>|]+>)`|`(<pid>\|<[^>|]+>)` \(`ps -o",
+                                  text)
+                self.assertIsNotNone(shape, "no two-field POSIX identity shape")
+                pid, start = (shape.group(1) or shape.group(2)).split("|")
+                self.assertEqual(pid, "<pid>")
+                self.assertIn("start", start)
 
     def test_recovery_identity_has_the_charters_three_fields(self):
         charter = _lead_bullet(_section(_read("ui-auditor"), "## Process Lifecycle", "## "),
@@ -399,12 +494,14 @@ class OrchestratorStep2aTest(unittest.TestCase):
 
 
 class PidIdentityAndPathPrivacyTest(unittest.TestCase):
-    """Server PID identity check and no-absolute-path rule (commit 29ec454).
+    """Server PID identity check and no-absolute-path rule (commits 29ec454, 67f6eb3).
 
     Windows reused a killed server's PID for an unrelated process within
     minutes, so a bare PID in ``server.pid`` could aim a later kill at someone
-    else's program. Reports are committed, so an absolute local path in one
-    leaks the local username.
+    else's program. On POSIX the process name changes as setsid, sh and the
+    server exec one another, so the identity there is the start time plus a
+    group ID equal to the PID. Reports are committed, so an absolute local path
+    in one leaks the local username.
     """
 
     @classmethod
@@ -426,7 +523,7 @@ class PidIdentityAndPathPrivacyTest(unittest.TestCase):
 
     # -- server.pid identity --------------------------------------------------
 
-    def test_server_pid_records_pid_start_time_and_process_name(self):
+    def test_server_pid_records_start_time_and_windows_name_or_posix_group(self):
         _assert_pid_identity_recorded(self, self.lifecycle)
 
     def test_identity_never_includes_the_command_line(self):
@@ -486,16 +583,90 @@ class PidIdentityAndPathPrivacyTest(unittest.TestCase):
                            self.lifecycle.replace("<pid>|<start time>|<process name>",
                                                   "<pid>"))
 
+    def test_a_posix_process_name_fails_the_identity_pin(self):
+        self._assert_bites(_assert_pid_identity_recorded, self.lifecycle,
+                           self.lifecycle.replace(
+                               "`<pid>|<start time>` (`ps -o lstart=`",
+                               "`<pid>|<start time>|<process name>` (`ps -o lstart=,comm=`", 1))
+
+    def test_dropping_the_posix_group_id_fails_the_identity_pin(self):
+        self._assert_bites(_assert_pid_identity_recorded, self.lifecycle,
+                           self.lifecycle.replace(" plus a group ID equal to the PID", "", 1))
+
     def test_recording_the_command_line_fails_the_identity_pin(self):
         self._assert_bites(_assert_pid_identity_recorded, self.lifecycle,
                            self.lifecycle.replace(r"\$_.Name", r"\$_.Name,\$_.CommandLine", 1))
         self._assert_bites(_assert_pid_identity_recorded, self.lifecycle,
-                           self.lifecycle.replace("ps -o comm=", "ps -o comm=,args=", 1))
+                           self.lifecycle.replace("ps -o lstart=", "ps -o lstart=,args=", 1))
+
+    def test_dropping_the_posix_group_recheck_fails_the_kill_gate(self):
+        self._assert_bites(_assert_kill_gated_on_identity, self.lifecycle,
+                           re.sub(r"; elsewhere `ps -o pgid=` must also still\s+equal\s+the PID",
+                                  "", self.lifecycle, count=1))
 
     def test_dropping_the_recovery_identity_check_fails_the_recovery_gate(self):
         mutated = re.sub(r"kill only if[^;]*;", "", self.recovery)
         self._assert_bites(_assert_recovery_gated_on_identity, self.recovery, mutated)
 
+    def test_dropping_the_recovery_posix_group_check_fails_the_recovery_gate(self):
+        dropped = re.sub(r"; on POSIX, the same start time[^.]*\.", ".", self.recovery, count=1)
+        by_name = self.recovery.replace(
+            "process group ID equal to the PID (`ps -o lstart=,pgid=`)",
+            "name (`ps -o lstart=,comm=`)", 1)
+        for name, mutated in (("dropped", dropped), ("by_name", by_name)):
+            with self.subTest(mutation=name):
+                self._assert_bites(_assert_recovery_gated_on_identity, self.recovery, mutated)
+
+    def test_dropping_the_recovery_kill_escalation_fails_the_recovery_gate(self):
+        self._assert_bites(_assert_recovery_gated_on_identity, self.recovery,
+                           self.recovery.replace(
+                               ", then `kill -KILL -- -<pid>` if it survives", "", 1))
+
+    def test_reading_any_run_fails_the_own_run_pin(self):
+        self._assert_bites(_assert_recovery_reads_its_own_run, self.recovery,
+                           self.recovery.replace(", never an older run", "", 1))
+
+
+class LifecycleRulesBiteTest(unittest.TestCase):
+    """The lifecycle pins the reviewer found missing fail when their rule goes.
+
+    Each mutation is applied to the loaded charter text in memory only.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lifecycle = _section(_read("ui-auditor"), "## Process Lifecycle", "## ")
+
+    _assert_bites = PidIdentityAndPathPrivacyTest._assert_bites
+
+    def test_dropping_the_stdout_detach_fails_the_windows_start_pin(self):
+        mutated = "".join(
+            ln.replace(" >/dev/null 2>&1", "") if "Start-Process" in ln else ln
+            for ln in self.lifecycle.splitlines(keepends=True))
+        self._assert_bites(_assert_windows_start_detached, self.lifecycle, mutated)
+
+    def test_dropping_never_by_port_owner_fails_the_kill_pin(self):
+        self._assert_bites(_assert_never_kills_by_name_or_port, self.lifecycle,
+                           self.lifecycle.replace(" and never by port owner", "", 1))
+
+    def test_dropping_the_every_exit_path_rule_fails_the_cleanup_pin(self):
+        mutated = "".join(ln for ln in self.lifecycle.splitlines(keepends=True)
+                          if "every exit path" not in ln)
+        self._assert_bites(_assert_cleanup_on_every_exit, self.lifecycle, mutated)
+
+    def test_dropping_the_macos_fallback_fails_the_posix_start_pin(self):
+        self._assert_bites(_assert_posix_start, self.lifecycle,
+                           self.lifecycle.replace(" || set -m", "", 1))
+
+    def test_recording_outside_the_start_call_fails_the_posix_start_pin(self):
+        self._assert_bites(_assert_posix_start, self.lifecycle,
+                           self.lifecycle.replace(
+                               'P=$!; echo "$P|$(ps -o lstart= -p $P)" >"<run>/server.pid"',
+                               "P=$!", 1))
+
+    def test_dropping_the_start_group_check_fails_the_posix_start_pin(self):
+        self._assert_bites(_assert_posix_start, self.lifecycle,
+                           re.sub(r"If `ps -o pgid= -p \$P`[^.]*\.", "", self.lifecycle, count=1))
 
 if __name__ == "__main__":
     unittest.main()
