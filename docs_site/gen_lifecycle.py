@@ -222,7 +222,7 @@ plan.""",
     "VERIFY": """\
 Checks that the whole thing works. `doc-writer` writes planned docs; `qa-guard` runs the CI
 checks and commits mechanical fixes. If the change touches user-facing UI, `ui-auditor`
-playtests it against the design; only verified findings become fixes, in at most two rounds.
+playtests it against the design; verified or inferred findings become fixes (the rest go to you), in at most two rounds.
 `reviewer` then audits the committed HEAD against the plan; its verdict gates the PR, with
 exemptions. A genuine bug found here is implementation work. You are asked whether to deliver.""",
     "DELIVER": """\
