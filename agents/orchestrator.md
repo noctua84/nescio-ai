@@ -756,10 +756,10 @@ No Cleanup section in the report: read `server.pid` from the run directory under
 never an older run. Its line is `<pid>|<start>|<name>` (POSIX: `<pid>|<start>`). PIDs get reused, so
 kill only if that PID still shows the same start time and name (`Get-CimInstance
 Win32_Process`); on POSIX, the same start time and a process group ID equal to the PID
-(`ps -o lstart=,pgid=`). Then kill that tree (`MSYS_NO_PATHCONV=1 taskkill /T /F /PID <pid>` on
-Windows; elsewhere `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>` if it survives). On a
-mismatch kill nothing and report the stale PID. Confirm the port is free. The `docs/reports/`
-report is exempt from the pre-PR gate; commit it with `reviewer`'s.
+(`ps -o lstart=,pgid=`), with the group ID's padding trimmed. Then kill that tree (`MSYS_NO_PATHCONV=1
+taskkill /T /F /PID <pid>` on Windows; elsewhere `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>`
+if it survives). On a mismatch kill nothing and report the stale PID. Confirm the port is free. The
+`docs/reports/` report is exempt from the pre-PR gate; commit it with `reviewer`'s.
 
 ### Step 2: QA Audit
 
