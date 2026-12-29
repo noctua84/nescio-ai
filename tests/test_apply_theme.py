@@ -52,7 +52,7 @@ def _expected_renames(target: str) -> list[tuple[str, str]]:
     """(src, dst) filenames apply_theme renames when switching to `target`.
 
     Derived from `_crew_common.renamed_agents` — the same list the script drives
-    its rename loop from — so this covers all eleven files. Deriving it from
+    its rename loop from — so this covers all twelve files. Deriving it from
     `PAIRS` alone would miss the two builder tiers: they are renamed by the
     script but asserted by nothing, so the dry-run report could stop mentioning
     them without a test noticing.
@@ -455,6 +455,7 @@ class ThemeNamePinTest(unittest.TestCase):
         "qa-guard": "cato",
         "doc-researcher": "callimachus",
         "doc-writer": "cicero",
+        "ui-auditor": "zeuxis",
     }
 
     def test_pairs_are_exactly_the_agreed_names(self):

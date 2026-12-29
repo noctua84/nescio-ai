@@ -26,7 +26,7 @@ Theme-awareness, and the framing that produced it
 -------------------------------------------------
 
 An instance may be on the optional philosopher theme (`scripts/apply_theme.py`),
-which renames eleven agent charters — `agents/planner.md` -> `agents/plato.md` —
+which renames twelve agent charters — `agents/planner.md` -> `agents/plato.md` —
 and rewrites crew names in the prose of the rest. Compared naively against a
 canonical (functional) upstream, every one of those files is a filename upstream
 does not have and a filename dest does not have, so a themed instance **exactly

@@ -40,6 +40,7 @@ PAIRS = [
     ("qa-guard", "cato"),
     ("doc-researcher", "callimachus"),
     ("doc-writer", "cicero"),
+    ("ui-auditor", "zeuxis"),
 ]
 
 # Why each functional agent got its philosopher name, keyed by **functional**
@@ -72,6 +73,10 @@ PAIR_RATIONALE: dict[str, str] = {
     "qa-guard": "the censor, who checked what others shipped",
     "doc-researcher": "catalogued the library of Alexandria",
     "doc-writer": "the prose stylist",
+    "ui-auditor": (
+        "the painter whose grapes fooled the birds — judged by whether the "
+        "rendering matches the real thing"
+    ),
 }
 
 # The builder's cost tiers: `builder-simple.md` / `builder-standard.md`.
@@ -135,15 +140,17 @@ BOUNDED_WRITERS = {"test-writer", "doc-writer", "qa-guard"}
 
 # Agents barred from Edit by their frontmatter, but holding `Write` for one
 # narrow purpose their charter has to name: `planner` writes work plans under
-# `.sisyphus/`, `reviewer` writes its audit report and nothing else.
+# `.sisyphus/`, `reviewer` writes its audit report and nothing else, and
+# `ui-auditor` writes its own report, screenshots and run directory and nothing
+# else.
 #
 # Kept apart from BOUNDED_WRITERS rather than merged into it, because the Edit
-# permission tests derive their "may edit" set from that constant and these two
+# permission tests derive their "may edit" set from that constant and these
 # belong on the *cannot* side of it. The boundary doc-lint covers both sets: a
 # `Write`-scoped boundary is the same unenforceable prose promise as an
 # `Edit`-scoped one — frontmatter accepts tool names only, with no path-scoped
 # form — and README advertises both to users, so both need pinning.
-WRITE_BOUNDED = {"planner", "reviewer"}
+WRITE_BOUNDED = {"planner", "reviewer", "ui-auditor"}
 
 # The phrase a bounded agent's charter must carry to declare its boundary.
 #
@@ -249,6 +256,7 @@ BOUNDARY_SCOPE_TERMS = {
     "qa-guard": exclusion("may never edit"),
     "planner": inclusion(".sisyphus"),
     "reviewer": inclusion("report"),
+    "ui-auditor": inclusion("report"),
 }
 
 # The phrase an implementer's charter must carry to declare its write access.
@@ -331,6 +339,7 @@ SHELL_BOUNDED = {
     "planner",
     "reviewer",
     "scout",
+    "ui-auditor",
     "validator",
 }
 
@@ -388,7 +397,7 @@ def expected_roster(theme: str) -> set[str]:
 def renamed_agents(theme: str) -> list[tuple[str, str]]:
     """(src, dst) filename stems the theme script renames when switching to `theme`.
 
-    The eleven files the theme touches: the nine PAIRS plus the two builder
+    The twelve files the theme touches: the ten PAIRS plus the two builder
     tiers. Derived from `themed_name`, so the two directions cannot drift.
     """
     if theme not in THEMES:

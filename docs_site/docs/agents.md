@@ -2,7 +2,7 @@
 
 # Agents
 
-Nescio ships 17 agent definitions in `agents/`. Each one is a Markdown
+Nescio ships 18 agent definitions in `agents/`. Each one is a Markdown
 file whose YAML frontmatter declares a `name`, a `description`, the `model`
 it runs on, and its tool restrictions. The `description` is what Claude Code
 reads when it decides which agent to dispatch, so it is reproduced verbatim
@@ -18,7 +18,7 @@ Agent names are identifiers, and are set in mono throughout.
 | Discover | `scout`, `explore`, `librarian`, `vision` |
 | Plan and challenge | `planner`, `validator`, `critic`, `advisor` |
 | Build | `builder`, `builder-standard`, `builder-simple`, `test-writer` |
-| Verify | `qa-guard`, `reviewer` |
+| Verify | `qa-guard`, `ui-auditor`, `reviewer` |
 | Document | `doc-researcher`, `doc-writer` |
 
 ## Coordinate
@@ -115,6 +115,12 @@ CI gate specialist. Discovers the project's CI checks from config files, runs th
 
 **Model** `claude-sonnet-5-5` · **Allowed tools** `Read`, `Edit`, `Write`, `Bash`, `Grep`, `Glob` · [`agents/qa-guard.md`](https://github.com/noctua84/nescio-ai/blob/main/agents/qa-guard.md)
 
+### `ui-auditor`
+
+UI auditor. Starts its own dev server (or uses a sandboxed URL it is given), playtests the running web UI with Playwright run through Bash, and measures it against design values captured from Figma or against reference images, then files a dated, severity-ranked report with screenshots kept in an untracked store. Read-only against the product, and it stops only the processes it started. Distinct from `reviewer` (code audit), `qa-guard` (CI checks) and `vision` (media extraction).
+
+**Model** `claude-opus-5-5` · **Allowed tools** `Read`, `Write`, `Bash`, `Grep`, `Glob` · [`agents/ui-auditor.md`](https://github.com/noctua84/nescio-ai/blob/main/agents/ui-auditor.md)
+
 ### `reviewer`
 
 QA engineer. Audits implemented code or features for bugs, regressions, security flaws, and quality issues, then files a dated, severity-ranked report. Works on code whether pre-delivery (in a worktree or PR) or already landed. Read-only against the code under audit — writes only its report file and records its verdict. Distinct from validator (reviews plans for executability before work begins) and `advisor` (advises on architecture/design).
@@ -150,8 +156,9 @@ The agent names used throughout this site are functional on purpose. If you'd li
 | `qa-guard` | `cato` | the censor, who checked what others shipped |
 | `doc-researcher` | `callimachus` | catalogued the library of Alexandria |
 | `doc-writer` | `cicero` | the prose stylist |
+| `ui-auditor` | `zeuxis` | the painter whose grapes fooled the birds — judged by whether the rendering matches the real thing |
 
-The two builder cost tiers (`builder-simple` and `builder-standard`) follow `builder`, so 11 files are renamed in all: the 9 pairs above plus the two builder tiers.
+The two builder cost tiers (`builder-simple` and `builder-standard`) follow `builder`, so 12 files are renamed in all: the 10 pairs above plus the two builder tiers.
 
 The remaining agents — `explore`, `librarian`, `orchestrator`, `scout`, `validator`, `vision` — keep their functional names under both themes.
 
