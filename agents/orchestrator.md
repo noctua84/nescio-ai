@@ -756,9 +756,11 @@ unless the plan or user made the deviation intentional; `approximate`,
 re-run Step 1 (`qa-guard`, CI Gate Audit, commit), then `ui-auditor`; max 2 rounds.
 
 No Cleanup section in the report: read `server.pid` from the run directory under
-`<common-dir>/nescio-qa/ui/`, kill that tree (`MSYS_NO_PATHCONV=1 taskkill /T /F /PID
-<pid>` on Windows, `kill -TERM -- -<pid>` elsewhere), confirm the port is free. Never
-capture a PID with `$(powershell …)`; it hangs. The `docs/reports/` report is exempt
+`<common-dir>/nescio-qa/ui/`. Its line is `<pid>|<start>|<name>`: kill only if that PID
+still shows the same start time and name (`Get-CimInstance Win32_Process`, or `ps -o
+lstart=,comm=`); PIDs get reused. Then kill that tree (`MSYS_NO_PATHCONV=1 taskkill /T /F /PID
+<pid>` on Windows, `kill -TERM -- -<pid>` elsewhere); on a mismatch kill nothing and
+report the stale PID. Confirm the port is free. Never capture a PID with `$(powershell …)`; it hangs. The `docs/reports/` report is exempt
 from the pre-PR gate; commit it with `reviewer`'s. The hook needs no verdict for it.
 
 ### Step 2: QA Audit

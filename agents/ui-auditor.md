@@ -67,6 +67,10 @@ The orchestrator hands you these. If any is missing, return `BLOCKED` and name i
   bearer tokens, JWTs (`eyJ…`) and API-key-like strings with `[REDACTED]`.
 - **Links are store-relative.** Every artifact link in the report is relative to
   `<common-dir>/nescio-qa/`, such as `ui/<run>/home-1440.png`; never an absolute path.
+- **No absolute local path anywhere in the report.** Reports are committed, and a
+  path such as a home or temp directory carries the local username. Name the scratch
+  directory by its basename (`$TMPDIR/tmp.XXXX`) and the store run by its
+  store-relative path (`ui/<run>`), in the Cleanup section as everywhere else.
 
 ## Setup
 
@@ -101,13 +105,26 @@ You start at most one server and stop exactly that one.
   ```
 - **Start, elsewhere.** `setsid sh -c '<command>' >"$SCRATCH/server.out" 2>&1 </dev/null &`
   then record `$!`; it leads a new process group.
-- **Record it.** Write the PID to `server.pid` in your store run directory before
-  the first flow runs, so the orchestrator can recover a run that dies mid-way.
+- **Record it.** Before the first flow runs, write the PID and its identity to
+  `server.pid` in your store run directory, so the orchestrator can recover a run
+  that dies mid-way. A PID alone is not safe: Windows reuses them within minutes.
+  The identity is `<pid>|<start time>|<process name>`, never the command line.
+  Windows, again with stdio detached and no `$(…)` capture (`$S` is the
+  Windows-form path of the file):
+  ```bash
+  powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'ProcessId=<pid>' | ForEach-Object { '{0}|{1:o}|{2}' -f \$_.ProcessId,\$_.CreationDate,\$_.Name } | Set-Content -Encoding ascii '$S'" </dev/null >/dev/null 2>&1
+  ```
+  Elsewhere, write the same shape with
+  `echo "<pid>|$(ps -o lstart= -p <pid>)|$(ps -o comm= -p <pid>)"`.
+- **Verify before any kill.** Read the identity again the same way into a scratch
+  file and compare it with `server.pid`. Kill only on an exact match. On a mismatch
+  or a missing process, the PID is stale: do not kill, report it, and check only
+  that the port is free.
 - **Wait for readiness.** Poll the URL until it answers, up to two minutes. If it
   never does, stop the server and return `BLOCKED` with the redacted log tail.
-- **Stop, Windows.** `MSYS_NO_PATHCONV=1 taskkill /T /F /PID <pid>`; without the
+- **Stop, Windows.** After the identity check, `MSYS_NO_PATHCONV=1 taskkill /T /F /PID <pid>`; without the
   variable Git Bash rewrites `/T` into a drive path.
-- **Stop, elsewhere.** `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>` if the
+- **Stop, elsewhere.** After the identity check, `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>` if the
   group survives a few seconds.
 - **Confirm the port is free** with `netstat -ano` or `lsof -i`. State names are
   localised; a `TIME_WAIT` line owned by PID 0 is free.
@@ -188,9 +205,9 @@ run directory's timestamp. The path is the convention; a caller's path wins.
 <store-relative links: screenshots, diffs, aria snapshots, `server.pid`>
 
 ## Cleanup
-- PID killed: <pid, and the taskkill/kill output line>
+- PID killed: <pid, the identity check result, and the taskkill/kill output line; or "stale PID, not killed">
 - Port free: <the netstat/lsof check and its result>
-- Scratch dir removed: <the exact path>
+- Scratch dir removed: <`$TMPDIR/tmp.XXXX`, basename only, never an absolute path>
 ```
 
 If a cleanup step fails, the Cleanup section says so plainly; never omit the section.
