@@ -103,13 +103,12 @@ You start at most one server and stop exactly that one.
   would block until the server exits.
   ```bash
   W=$(cygpath -w "$SCRATCH"); T=$(cygpath -w "$(git rev-parse --show-toplevel)")
-  powershell.exe -NoProfile -Command "(Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','$W\start.cmd' -WorkingDirectory '$T' -RedirectStandardOutput '$W\server.out' -RedirectStandardError '$W\server.err' -PassThru -WindowStyle Hidden).Id | Set-Content -Encoding ascii '$W\root.pid'" </dev/null >/dev/null 2>&1
+  powershell.exe -NoProfile -Command "(Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','\"$W\start.cmd\"' -WorkingDirectory '$T' -RedirectStandardOutput '$W\server.out' -RedirectStandardError '$W\server.err' -PassThru -WindowStyle Hidden).Id | Set-Content -Encoding ascii '$W\root.pid'" </dev/null >/dev/null 2>&1
   ```
 - **Start, elsewhere.** Write `<command>` to `$SCRATCH/start.sh`. In one Bash call,
   start it as leader of its own process group and record `$!` with its identity
   (`<run>` is your store run directory). macOS has no `setsid`; `set -m` (job
-  control) gives the same group. If `ps -o pgid= -p $P` is not `$P`, `kill -TERM $P`
-  and return `BLOCKED`.
+  control) gives the same group. Compare every pgid whitespace-trimmed: `ps` pads it.
   ```bash
   L=; command -v setsid >/dev/null && L=setsid || set -m
   $L sh "$SCRATCH/start.sh" >"$SCRATCH/server.out" 2>&1 </dev/null &
@@ -127,11 +126,13 @@ You start at most one server and stop exactly that one.
   another), so the identity is `<pid>|<start time>` (`ps -o lstart=`, as in the
   Start call) plus a group ID equal to the PID.
 - **Verify before any kill.** Read the identity again the same way into a scratch
-  file and compare it with `server.pid`; elsewhere `ps -o pgid=` must also still equal
-  the PID. Kill only on an exact match. On a mismatch or a missing process, the PID
+  file and compare it with `server.pid`; elsewhere `ps -o pgid= -p <pid> | tr -d ' '`
+  must also still equal the PID. Kill only on an exact match. On a mismatch or a missing process, the PID
   is stale: do not kill, report it, and check only that the port is free.
 - **Wait for readiness.** Poll the URL until it answers, up to two minutes. If it
-  never does, stop the server and return `BLOCKED` with the redacted log tail.
+  never does, stop the server and return `BLOCKED` with the redacted log tail. Once it
+  answers, elsewhere, check `[ "$(ps -o pgid= -p $P | tr -d ' ')" = "$P" ]` (checked
+  sooner it can race `setsid`); if not, `kill -TERM $P` and return `BLOCKED`.
 - **Stop, Windows.** After the identity check, `MSYS_NO_PATHCONV=1 taskkill /T /F /PID <pid>`; without the
   variable Git Bash rewrites `/T` into a drive path.
 - **Stop, elsewhere.** After the identity check, `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>` if the
