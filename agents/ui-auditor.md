@@ -111,14 +111,14 @@ You start at most one server and stop exactly that one.
   control) gives the same group. If `ps -o pgid= -p $P` is not `$P`, `kill -TERM $P`
   and return `BLOCKED`.
   ```bash
-  command -v setsid >/dev/null && L=setsid || set -m
+  L=; command -v setsid >/dev/null && L=setsid || set -m
   $L sh "$SCRATCH/start.sh" >"$SCRATCH/server.out" 2>&1 </dev/null &
   P=$!; echo "$P|$(ps -o lstart= -p $P)" >"<run>/server.pid"
   ```
 - **Record it.** Before the first flow runs, write the PID and its identity to
   `server.pid` in your store run directory, so the orchestrator can recover a run
   that dies mid-way. A PID alone is not safe: Windows reuses them within minutes.
-  The identity is `<pid>|<start time>|<process name>`, never the command line.
+  On Windows the identity is `<pid>|<start time>|<process name>`, never the command line.
   Windows, stdio detached, no `$(…)` capture (`$S` is the Windows-form file path):
   ```bash
   powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'ProcessId=<pid>' | ForEach-Object { '{0}|{1:o}|{2}' -f \$_.ProcessId,\$_.CreationDate,\$_.Name } | Set-Content -Encoding ascii '$S'" </dev/null >/dev/null 2>&1
