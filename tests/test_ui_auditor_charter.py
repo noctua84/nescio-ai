@@ -118,10 +118,46 @@ def _assert_pid_identity_recorded(case: unittest.TestCase, lifecycle: str) -> No
     _assert_identity_excludes_command_line(case, lifecycle)
 
 
+# The POSIX start check: the started PID must lead its own group, read trimmed.
+START_GROUP_CHECK = re.compile(
+    r"""check `\[ "\$\(ps -o pgid= -p \$P \| tr -d ' '\)" = "\$P" \]`[^;]*;"""
+    r"""\s+if not, `kill -TERM \$P` and return `BLOCKED`""")
+
+
+def _assert_start_group_checked_after_readiness(case: unittest.TestCase, lifecycle: str) -> None:
+    """The group-ID check runs only once the URL answers: checked inside the start
+    bullet it can run before ``setsid`` has made the child a group leader."""
+    flat = " ".join(lifecycle.split())
+    hits = list(START_GROUP_CHECK.finditer(flat))
+    case.assertTrue(hits, "POSIX start does not check the group ID equals the PID")
+    poll = _pos(case, flat, "Poll the URL until it answers")
+    for m in hits:
+        case.assertLess(poll, m.start(), "group check runs before readiness")
+    start = _lead_bullet(lifecycle, "Start, elsewhere.")
+    case.assertTrue(start, "no **Start, elsewhere.** bullet in Process Lifecycle")
+    case.assertNotRegex(start, START_GROUP_CHECK)
+    case.assertNotIn("ps -o pgid=", start)
+    case.assertNotIn("kill -TERM $P", start)
+
+
+def _assert_pgid_reads_trimmed(case: unittest.TestCase, text: str) -> None:
+    """``ps`` pads the pgid column, so every read is piped through ``tr -d ' '``
+    before it is compared, or sits in the sentence that says to trim."""
+    flat = " ".join(text.split())
+    hits = list(re.finditer(r"ps -o\s+[\w=,]*\bpgid=[^`|)]*", flat))
+    case.assertTrue(hits, "no `ps -o pgid=` read in the charter")
+    for m in hits:
+        sentence = flat[flat.rfind(". ", 0, m.start()) + 1:m.start()].lower()
+        if "compare every pgid whitespace-trimmed" in sentence:
+            continue
+        case.assertTrue(flat[m.end():].startswith("| tr -d ' '"),
+                        f"untrimmed pgid read: {flat[m.start():m.end() + 15]!r}")
+
+
 def _assert_posix_start(case: unittest.TestCase, lifecycle: str) -> None:
     """POSIX start: script file in ``$SCRATCH``, its own process group (``setsid``,
     or ``set -m`` on macOS), and ``$!`` recorded with its start time in the same
-    call, then the group ID checked against the PID."""
+    call; the group ID is compared trimmed, and only after readiness."""
     start = _lead_bullet(lifecycle, "Start, elsewhere.")
     case.assertTrue(start, "no **Start, elsewhere.** bullet in Process Lifecycle")
     case.assertIn("`$SCRATCH/start.sh`", start)
@@ -132,9 +168,8 @@ def _assert_posix_start(case: unittest.TestCase, lifecycle: str) -> None:
     case.assertIn("</dev/null &", start)
     case.assertRegex(start, r"(?i)in one bash call")
     case.assertIn('P=$!; echo "$P|$(ps -o lstart= -p $P)" >"<run>/server.pid"', start)
-    m = re.search(r"If `ps -o pgid= -p \$P` is not `\$P`, `kill -TERM \$P`\s+and return `BLOCKED`",
-                  start)
-    case.assertIsNotNone(m, "POSIX start does not check the group ID equals the PID")
+    case.assertRegex(start, r"(?i)compare every pgid whitespace-trimmed: `ps` pads it")
+    _assert_start_group_checked_after_readiness(case, lifecycle)
 
 
 def _assert_windows_start_detached(case: unittest.TestCase, lifecycle: str) -> None:
@@ -145,7 +180,9 @@ def _assert_windows_start_detached(case: unittest.TestCase, lifecycle: str) -> N
                  if "powershell" in ln.lower() and "Start-Process" in ln), "")
     case.assertTrue(line, "no PowerShell Start-Process invocation")
     case.assertRegex(line, r"\.pid'")
-    case.assertIn(r"'$W\start.cmd'", line)  # started from a script file in $SCRATCH
+    # Started from a script file in $SCRATCH; the embedded double quotes keep a
+    # scratch path with a space in it as one argument to cmd /c.
+    case.assertIn(r"""-ArgumentList '/c','\"$W\start.cmd\"'""", line)
     case.assertTrue(line.rstrip().endswith("</dev/null >/dev/null 2>&1"), line)
 
 
@@ -181,7 +218,8 @@ def _assert_kill_gated_on_identity(case: unittest.TestCase, lifecycle: str) -> N
     case.assertIn("report", lower)
     case.assertRegex(lower, r"only[^.]*port is free")
     # POSIX re-check carries the group ID too, not only the start time.
-    case.assertRegex(verify, r"elsewhere `ps -o pgid=` must also still\s+equal\s+the PID")
+    case.assertRegex(verify, r"elsewhere `ps -o pgid= -p <pid> \| tr -d ' '`"
+                             r"\s+must also still\s+equal\s+the PID")
     case.assertLess(verify.find("pgid"), lower.find("kill only on an exact match"))
     for lead in ("Stop, Windows.", "Stop, elsewhere."):
         stop = _lead_bullet(lifecycle, lead)
@@ -310,6 +348,12 @@ class UiAuditorCharterTest(unittest.TestCase):
 
     def test_posix_start_leads_its_own_group_with_a_macos_fallback(self):
         _assert_posix_start(self, self.lifecycle)
+
+    def test_posix_group_check_runs_only_after_readiness(self):
+        _assert_start_group_checked_after_readiness(self, self.lifecycle)
+
+    def test_every_pgid_read_is_whitespace_trimmed(self):
+        _assert_pgid_reads_trimmed(self, self.text)
 
     def test_server_and_scratch_are_cleaned_up_on_every_exit_path(self):
         _assert_cleanup_on_every_exit(self, self.lifecycle)
@@ -600,9 +644,12 @@ class PidIdentityAndPathPrivacyTest(unittest.TestCase):
                            self.lifecycle.replace("ps -o lstart=", "ps -o lstart=,args=", 1))
 
     def test_dropping_the_posix_group_recheck_fails_the_kill_gate(self):
-        self._assert_bites(_assert_kill_gated_on_identity, self.lifecycle,
-                           re.sub(r"; elsewhere `ps -o pgid=` must also still\s+equal\s+the PID",
-                                  "", self.lifecycle, count=1))
+        dropped = re.sub(r"; elsewhere `ps -o pgid= -p <pid> \| tr -d ' '`"
+                         r"\s+must also still\s+equal\s+the PID", "", self.lifecycle, count=1)
+        untrimmed = self.lifecycle.replace("-p <pid> | tr -d ' '`", "-p <pid>`", 1)
+        for name, mutated in (("dropped", dropped), ("untrimmed", untrimmed)):
+            with self.subTest(mutation=name):
+                self._assert_bites(_assert_kill_gated_on_identity, self.lifecycle, mutated)
 
     def test_dropping_the_recovery_identity_check_fails_the_recovery_gate(self):
         mutated = re.sub(r"kill only if[^;]*;", "", self.recovery)
@@ -664,9 +711,47 @@ class LifecycleRulesBiteTest(unittest.TestCase):
                                'P=$!; echo "$P|$(ps -o lstart= -p $P)" >"<run>/server.pid"',
                                "P=$!", 1))
 
+    # The post-readiness group check, with its lead-in, as written in the charter.
+    READY_CHECK = re.compile(r" Once it\s+answers, elsewhere, (check `\[[^;]*;\s+if not,"
+                             r" `kill -TERM \$P` and return `BLOCKED`\.)")
+
     def test_dropping_the_start_group_check_fails_the_posix_start_pin(self):
-        self._assert_bites(_assert_posix_start, self.lifecycle,
-                           re.sub(r"If `ps -o pgid= -p \$P`[^.]*\.", "", self.lifecycle, count=1))
+        mutated = self.READY_CHECK.sub("", self.lifecycle, count=1)
+        for check in (_assert_posix_start, _assert_start_group_checked_after_readiness):
+            with self.subTest(check=check.__name__):
+                self._assert_bites(check, self.lifecycle, mutated)
+
+    def test_moving_the_group_check_into_the_start_bullet_fails_the_readiness_pin(self):
+        m = self.READY_CHECK.search(self.lifecycle)
+        self.assertIsNotNone(m, "no post-readiness group check to move")
+        moved = self.lifecycle.replace(m.group(0), "", 1).replace(
+            "`ps` pads it.", "`ps` pads it. Then " + m.group(1), 1)
+        for check in (_assert_posix_start, _assert_start_group_checked_after_readiness):
+            with self.subTest(check=check.__name__):
+                self._assert_bites(check, self.lifecycle, moved)
+
+    def test_moving_the_group_check_before_readiness_fails_the_readiness_pin(self):
+        m = self.READY_CHECK.search(self.lifecycle)
+        self.assertIsNotNone(m, "no post-readiness group check to move")
+        early = self.lifecycle.replace(m.group(0), "", 1).replace(
+            "- **Wait for readiness.**", "- **Check the group.** " + m.group(1)
+            + "\n- **Wait for readiness.**", 1)
+        self._assert_bites(_assert_start_group_checked_after_readiness, self.lifecycle, early)
+
+    def test_stripping_any_pgid_trim_fails_the_trim_pin(self):
+        text = _read("ui-auditor")
+        trims = list(re.finditer(r"ps -o pgid= -p \S+( \| tr -d ' ')", text))
+        self.assertGreaterEqual(len(trims), 2, "expected the verify and readiness pgid reads")
+        for m in trims:
+            with self.subTest(at=m.start()):
+                mutated = text[:m.start(1)] + text[m.end(1):]
+                self._assert_bites(_assert_pgid_reads_trimmed, text, mutated)
+
+    def test_unquoting_the_windows_start_path_fails_the_windows_start_pin(self):
+        self._assert_bites(_assert_windows_start_detached, self.lifecycle,
+                           self.lifecycle.replace(r"""'\"$W\start.cmd\"'""",
+                                                  r"'$W\start.cmd'", 1))
+
 
 if __name__ == "__main__":
     unittest.main()
