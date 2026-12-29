@@ -8,7 +8,7 @@ The page has two halves, and the split is the whole point:
   Rename a phase in the agent file and the page follows with no edit here. There
   is no phase-count literal in this module and none on the page -- not even in a
   heading, which is why the phase section is called simply "The phases". The
-  site once shipped "Ten agents" against a roster of sixteen; this page is built
+  site once shipped "Ten agents" against a roster of seventeen; this page is built
   so that failure mode has nowhere to live.
 * **The prose is hand-written and owned by this module** -- the ``*_PROSE``
   constants and ``PHASE_PROSE`` below. It summarises an 878-line agent
@@ -220,11 +220,11 @@ Agents' incidental findings are collected rather than acted on, and carried to
 delivery. You are briefed after each wave, and asked before the next on a large
 plan.""",
     "VERIFY": """\
-Checks that the whole thing works. `doc-writer` writes any planned docs from the
-`doc-researcher` findings. `qa-guard` runs the CI checks, fixes mechanical failures and
-commits the fixes. `reviewer` then audits the committed HEAD against the plan, for bugs,
-security and performance; its verdict gates the PR, with exemptions. A genuine bug found
-here is implementation work, not a review note. You are asked whether to deliver.""",
+Checks that the whole thing works. `doc-writer` writes planned docs; `qa-guard` runs the CI
+checks and commits mechanical fixes. If the change touches user-facing UI, `ui-auditor`
+playtests it against the design; only verified findings become fixes, in at most two rounds.
+`reviewer` then audits the committed HEAD against the plan; its verdict gates the PR, with
+exemptions. A genuine bug found here is implementation work. You are asked whether to deliver.""",
     "DELIVER": """\
 Commits, and presents the carried-forward findings as *candidate* spawned tasks. A PR is
 opened with `gh pr create --body-file`, stating the `reviewer` verdict and linking the
