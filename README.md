@@ -303,11 +303,13 @@ copies just the framework files across.
   files alone, and git does not re-check-out files when attributes change. If
   your framework files are still CRLF (a tier renderer error such as
   `malformed marker ... \r` is the usual sign), **commit the sync first** — this
-  discards uncommitted changes in those paths — then run once:
+  overwrites uncommitted changes inside those seven directories only (the rest
+  of your working tree is untouched), so commit the sync and any edits there
+  before running — then run once:
 
   ```bash
   git rm --cached -r -q agents skills commands hooks scripts github-action tests
-  git reset --hard
+  git checkout HEAD -- agents skills commands hooks scripts github-action tests
   ```
 
   Check it with `git ls-files --eol agents scripts | grep w/crlf`, which should
