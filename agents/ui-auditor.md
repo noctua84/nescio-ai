@@ -127,12 +127,12 @@ You start at most one server and stop exactly that one.
   Start call) plus a group ID equal to the PID.
 - **Verify before any kill.** Read the identity again the same way into a scratch
   file and compare it with `server.pid`; elsewhere `ps -o pgid= -p <pid> | tr -d ' '`
-  must also still equal the PID. Kill only on an exact match. On a mismatch or a missing process, the PID
+  must also still equal the PID. Kill only on an exact match (the readiness check below is the one exception). On a mismatch or a missing process, the PID
   is stale: do not kill, report it, and check only that the port is free.
-- **Wait for readiness.** Poll the URL until it answers, up to two minutes. If it
-  never does, stop the server and return `BLOCKED` with the redacted log tail. Once it
-  answers, elsewhere, check `[ "$(ps -o pgid= -p <pid> | tr -d ' ')" = "<pid>" ]` (checked
-  sooner it can race `setsid`); if not, `kill -TERM <pid>` and return `BLOCKED`.
+- **Wait for readiness.** Poll the URL until it answers, up to two minutes. If it never does, stop the
+  server and return `BLOCKED` with the redacted log tail. Once it answers, elsewhere, check `[ "$(ps -o pgid= -p <pid> | tr -d ' ')" = "<pid>" ]` (checked
+  sooner it can race `setsid`); if not, `kill -TERM <pid>` and return `BLOCKED`. A non-leader makes a group kill unsafe, so send that single TERM (no group, no `-KILL`)
+  only if `ps -o lstart= -p <pid>` still matches `server.pid`, else kill nothing; children may survive, so say so.
 - **Stop, Windows.** After the identity check, `MSYS_NO_PATHCONV=1 taskkill /T /F /PID <pid>`; without the
   variable Git Bash rewrites `/T` into a drive path.
 - **Stop, elsewhere.** After the identity check, `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>` if the
