@@ -296,6 +296,23 @@ copies just the framework files across.
 
   Review the diff, then commit it in your instance like any other change.
 
+- **Windows instance with CRLF framework files: refresh once.** Each synced
+  directory carries its own `.gitattributes` (`* text=auto eol=lf`), so new
+  checkouts get LF even under `core.autocrlf=true`. An *existing* instance does
+  not heal itself: the sync treats CRLF and LF as equal and leaves unchanged
+  files alone, and git does not re-check-out files when attributes change. If
+  your framework files are still CRLF (a tier renderer error such as
+  `malformed marker ... \r` is the usual sign), **commit the sync first** — this
+  discards uncommitted changes in those paths — then run once:
+
+  ```bash
+  git rm --cached -r -q agents skills commands hooks scripts github-action tests
+  git reset --hard
+  ```
+
+  Check it with `git ls-files --eol agents scripts | grep w/crlf`, which should
+  print nothing.
+
 - **Deletions need an explicit opt-in.** Additions and updates apply freely, but
   `--apply` refuses (exit 2, nothing written) when the plan deletes anything from
   your instance unless you pass `--allow-deletes`. Deletions are the only
