@@ -238,8 +238,9 @@ from _crew_common import THEME_INVARIANT_ROSTER, expected_roster  # noqa: E402
 # so these files sync like any other; `tests/test_framework_eol_attributes.py`
 # pins the set.
 # The root-level synced files (`conftest.py`, `install.py`, `pyproject.toml`,
-# `uv.lock`, `*.example`) sit outside every nested attribute file, so they may be
-# CRLF in an instance; nothing depends on their line endings.
+# `uv.lock`, `CONTRIBUTING.md`, `LICENSE`, `*.example`) sit outside every nested
+# attribute file, so they may be CRLF in an instance; nothing depends on their
+# line endings.
 FRAMEWORK_PATHS = [
     "agents",
     "skills",
