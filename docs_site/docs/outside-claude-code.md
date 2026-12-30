@@ -61,7 +61,7 @@ hand.
 
 ### Not emitted
 
-Ten charters are left out because they do not do their job on Codex. Three are
+Eleven charters are left out because they do not do their job on Codex. Three are
 worth calling out:
 
 - **`orchestrator`**: its value is `Agent()` dispatch to the crew, which Codex has
@@ -71,10 +71,11 @@ worth calling out:
 - **`qa-guard`**: its file boundary is enforced by the `check_file_guard` hook,
   which Codex cannot run. Emitting it would ship the rule without its enforcement.
 
-The other seven (`advisor`, `doc-researcher`, `doc-writer`, `scout`, `test-writer`,
-`validator`, `vision`) are not in the first subset; each overlaps an
+The other eight (`advisor`, `doc-researcher`, `doc-writer`, `scout`, `test-writer`,
+`ui-auditor`, `validator`, `vision`) are not in the first subset; each overlaps an
 emitted agent, feeds an agent that is not emitted, or relies on a file boundary
-Codex cannot enforce per agent. The reason for each is
+Codex cannot enforce per agent. `ui-auditor` is dispatched only from the
+orchestrator's VERIFY phase, which Codex does not have. The reason for each is
 in [`harnesses/codex/mapping.toml`](https://github.com/noctua84/nescio-ai/blob/main/harnesses/codex/mapping.toml).
 
 ### Read-only is advisory

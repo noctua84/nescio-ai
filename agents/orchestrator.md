@@ -141,6 +141,8 @@ file is the fallback for an agent that needs more depth than the digest holds.
 folder) whose gate matches the detected stack. Builders read a named skill by
 path, since the Skill tool is unavailable to them.
 
+**UI-facing tasks.** Record design sources and UI-run inputs in the brief, for VERIFY Step 2a.
+
 **Triage classes that skip DISCOVER (Trivial):** run one cheap manifest check
 yourself and pass a one-line `Stack skills: <names|none>` in the dispatch.
 
@@ -723,6 +725,42 @@ listed (never `git add -A`). Then confirm the tree is clean except for exempt
 paths (`.sisyphus/`, `memory/`, docs prose). `reviewer` audits the committed
 HEAD, so the tree it reviews is the tree that ships.
 
+### Step 2a: UI Audit (only when the gate is met)
+
+Gate: the change touched user-facing UI in a repo with a runnable front end. If not, skip
+in one line. If so, ask the user for what `ui-auditor` still lacks: dev-server command plus a
+free port (an as-is URL only for localhost or a named sandbox); auth (test account or
+storageState outside the repo); **synthetic** seed; viewports; theme and locale; flows; design
+sources. Figma link: call `get_design_context` and `get_variable_defs` once, save the values to
+`.sisyphus/design/<name>.md` (quota exhausted: fall back to images). Pasted images: ask for
+the path, design width and DPR.
+
+```
+Agent(
+  subagent_type: "ui-auditor",
+  prompt: "Audit the running UI of the clean HEAD of <branch> in this checkout.
+  ## Discovery Brief
+  [the ≤30-line digest, inline] Full brief: .sisyphus/discovery/<plan-name>.md
+  ## Inputs
+  [server, auth, seed, viewports, theme/locale, flows, design sources, intentional deviations]"
+)
+```
+
+`[VERIFIED]`/`[INFERRED]` Critical and Major findings become `builder` fix tasks
+unless the plan or user made the deviation intentional; `approximate`,
+`[UNVERIFIED]` and intent-conflicting ones go to the user at Step 3. After fixes,
+re-run Step 1 (`qa-guard`, CI Gate Audit, commit), then `ui-auditor`; max 2 rounds.
+
+No Cleanup section in the report: read `server.pid` from the run directory under
+`<common-dir>/nescio-qa/ui/` that this dispatch's return names (else the newest it created),
+never an older run. Its line is `<pid>|<start>|<name>` (POSIX: `<pid>|<start>`). PIDs get reused, so
+kill only if that PID still shows the same start time and name (`Get-CimInstance
+Win32_Process`); on POSIX, the same start time and a process group ID equal to the PID
+(`ps -o lstart=,pgid=`), with the group ID's padding trimmed. Then kill that tree (`MSYS_NO_PATHCONV=1
+taskkill /T /F /PID <pid>` on Windows; elsewhere `kill -TERM -- -<pid>`, then `kill -KILL -- -<pid>`
+if it survives). On a mismatch kill nothing and report the stale PID. Confirm the port is free. The
+`docs/reports/` report is exempt from the pre-PR gate; commit it with `reviewer`'s.
+
 ### Step 2: QA Audit
 
 **Mandatory before any PR.** The `pr_qa_gate` hook denies `gh pr create` unless
@@ -761,6 +799,7 @@ Agent(
 - Lint: [pass/fail — details]
 - Types: [pass/fail — details]
 - Build: [pass/fail — details]
+- UI audit: [skipped (no UI) / verdict, fixes made, approximate or unverified items]
 
 ### Code Review
 [Summary of review findings — critical issues, suggestions]

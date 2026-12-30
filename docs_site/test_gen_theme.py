@@ -18,7 +18,7 @@ Run from the repo root:
 Oracle policy: every assertion derives at least one side from
 `scripts/_crew_common` rather than restating the rendered prose, so the tests
 cannot pass a roster that has drifted. The single deliberate exception is the
-"nine pairs" count in `PairRationaleTest`, an outside oracle in the spirit of
+"ten pairs" count in `PairRationaleTest`, an outside oracle in the spirit of
 `ThemeNamePinTest` -- a pair appearing or vanishing should take a human
 decision, not slide through on self-consistency.
 """
@@ -82,9 +82,9 @@ class PairRationaleTest(unittest.TestCase):
             f"{sorted(set(_crew_common.PAIR_RATIONALE) - functional)}",
         )
 
-    def test_pair_count_is_nine(self) -> None:
+    def test_pair_count_is_ten(self) -> None:
         # Deliberate outside oracle -- see the module docstring.
-        self.assertEqual(len(_crew_common.PAIRS), 9)
+        self.assertEqual(len(_crew_common.PAIRS), 10)
 
     def test_every_rationale_is_non_empty(self) -> None:
         for functional, why in _crew_common.PAIR_RATIONALE.items():

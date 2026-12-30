@@ -726,7 +726,7 @@ class TestEditPermissions(TestFrontmatterMixin, unittest.TestCase):
         literal. It means someone changed what an agent is permitted to touch.
         """
         self.assertEqual(
-            WRITE_BOUNDED, {"planner", "reviewer"},
+            WRITE_BOUNDED, {"planner", "reviewer", "ui-auditor"},
             "an agent gained or lost a Write-scoped boundary — its charter sentence "
             "is the only thing pinning what it may write, and this set is what "
             "decides whether that sentence is checked at all",

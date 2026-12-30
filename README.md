@@ -111,6 +111,7 @@ and changes nothing if it can't.
 | `test-writer` | Writes and extends tests against the intended interface; may not touch implementation files. |
 | `qa-guard` | Discovers and runs the project's CI checks, fixing mechanical failures until they pass; may never edit the files that define the checks. |
 | `advisor` | Read-only architecture/design advice for hard tradeoffs. |
+| `ui-auditor` | Playtests a running web UI with Playwright (run through Bash, no MCP) and measures it against Figma values or reference images; image-only findings are labelled `approximate`. Read-only apart from its report and screenshots; starts and stops only its own dev server. Dispatched from VERIFY Step 2a. |
 | `reviewer` | QA audit of implemented code — bugs, regressions, security, plan conformance and performance. Its recorded verdict gates PR creation. |
 | `critic` | Devil's advocate — challenges the approach before it's built. |
 | `librarian` | External docs / OSS research with cited sources. |
@@ -119,15 +120,24 @@ and changes nothing if it can't.
 | `doc-researcher` | Maps the existing docs — coverage, gaps, update targets; writes nothing. |
 | `doc-writer` | Writes docs from `doc-researcher`'s findings; may not touch implementation files. |
 
-Nine agents can write files, in two tiers. Six may also *edit* existing ones:
+Ten agents can write files, in two tiers. Six may also *edit* existing ones:
 `builder` and its two tiers change production code with no declared limit, while
 `test-writer`, `doc-writer` and `qa-guard` are held to their declared file
 boundaries by their charters — tests only, docs only, and never the files that
 define the CI checks. Frontmatter has no path-scoped form, so those boundaries
-are prose, not enforcement. Three more may create files but not edit any:
-`orchestrator`, `planner` (work plans under `.sisyphus/`) and `reviewer` (its
+are prose, not enforcement. Four more may create files but not edit any:
+`orchestrator`, `planner` (work plans under `.sisyphus/`), `reviewer` (its
 audit report; it also records its verdict with `scripts/record_qa_verdict.py`,
-in an untracked store under the git common dir). The remaining eight are read-only.
+in an untracked store under the git common dir) and `ui-auditor` (its report,
+plus screenshots in an untracked `nescio-qa/ui/` store under the git common dir).
+The remaining eight are read-only.
+
+`ui-auditor` runs only against a synthetic seed: credentials are never stored or
+printed, query strings are stripped and tokens redacted from anything it records.
+It kills only the process tree of the dev server it started itself, by that PID.
+When Figma quota runs out, the orchestrator falls back to reference images. Not in
+v1: Figma MCP tools for the agent, a shipped capture helper, a verdict required by
+the PR gate, Codex emission, non-web UIs, and retention or pruning of the screenshot store.
 
 ## Skills
 
@@ -167,14 +177,15 @@ philosophers:
 | `advisor` | `aristotle` | " |
 | `critic` | `socrates` | " |
 | `reviewer` | `pyrrho` | the skeptic |
+| `ui-auditor` | `zeuxis` | the painter whose grapes fooled the birds — judged by whether the rendering matches the real thing |
 | `builder` | `archimedes` | the engineer and craftsman — deliberately outside that lineage, which suits the agent that builds rather than reasons |
 | `test-writer` | `euclid` | proofs, laid out step by step |
 | `qa-guard` | `cato` | the censor, who checked what others shipped |
 | `doc-researcher` | `callimachus` | catalogued the library of Alexandria |
 | `doc-writer` | `cicero` | the prose stylist |
 
-The two builder cost tiers follow `builder`, so eleven files are renamed in all:
-the nine pairs above plus `builder-simple.md`→`archimedes-simple.md` and
+The two builder cost tiers follow `builder`, so twelve files are renamed in all:
+the ten pairs above plus `builder-simple.md`→`archimedes-simple.md` and
 `builder-standard.md`→`archimedes-standard.md`.
 
 The remaining agents — `orchestrator`, `scout`, `validator`, `librarian`,
@@ -196,7 +207,7 @@ Claude Code-specific. The breakdown:
 | --- | --- |
 | Transfers as-is | `skills/` (the open Agent Skills `SKILL.md` format), `memory/` (plain markdown), `commands/` prose, MCP servers (Serena is a generic MCP server, not Claude-only) |
 | Needs translation | Agent charters (frontmatter pins Claude model IDs and Claude tool names; several charters also hard-code `~/.claude/` paths), `settings.json`'s permissions syntax, the install targets (`install.py` writes into `~/.claude`), `CLAUDE.md` → the other harness's own brief file |
-| Claude Code only | The learning-loop and nudge hooks (`hooks/record_stop.py`; `hooks/harvest_nudge.py`, which also runs the dream and memory-trigger reminders) parse Claude Code's hook stdin and transcript JSONL — their absence degrades the learning cadence, not safety. Three PreToolUse hooks are guardrails: `hooks/check_file_guard.py` denies the CI-gate agent `qa-guard` edits to the files that define the checks, `hooks/planner_spawn_guard.py` denies `planner` spawning any subagent except `explore` and `librarian`, and `hooks/pr_qa_gate.py` blocks PR creation until the `reviewer` has recorded a passing verdict (global, every agent; re-run `python install.py` to activate it). The first two guard agents that are not among the Codex agents; the `reviewer` is, but Codex has no equivalent of the PR gate, so there the reviewer-before-PR rule is prose only. Also: the orchestrator's `Agent()` dispatch, the GitHub Action (`anthropics/claude-code-action`) |
+| Claude Code only | The learning-loop and nudge hooks (`hooks/record_stop.py`; `hooks/harvest_nudge.py`, which also runs the dream and memory-trigger reminders) parse Claude Code's hook stdin and transcript JSONL — their absence degrades the learning cadence, not safety. Three PreToolUse hooks are guardrails: `hooks/check_file_guard.py` denies the CI-gate agent `qa-guard` edits to the files that define the checks, `hooks/planner_spawn_guard.py` denies `planner` spawning any subagent except `explore` and `librarian`, and `hooks/pr_qa_gate.py` blocks PR creation until the `reviewer` has recorded a passing verdict (global, every agent; re-run `python install.py` to activate it). The first two guard agents that are not among the Codex agents; the `reviewer` is, but Codex has no equivalent of the PR gate, so there the reviewer-before-PR rule is prose only. The `ui-auditor` report is exempt from that gate and its verdict is not required by it in v1. Also: the orchestrator's `Agent()` dispatch, the GitHub Action (`anthropics/claude-code-action`) |
 
 Claude Code keeps first-class support; other harnesses are served by
 generated artefacts rather than a parallel, hand-maintained crew. For Codex

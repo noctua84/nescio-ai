@@ -81,11 +81,11 @@ plan.
 
 ### PHASE 5: VERIFY
 
-Checks that the whole thing works. `doc-writer` writes any planned docs from the
-`doc-researcher` findings. `qa-guard` runs the CI checks, fixes mechanical failures and
-commits the fixes. `reviewer` then audits the committed HEAD against the plan, for bugs,
-security and performance; its verdict gates the PR, with exemptions. A genuine bug found
-here is implementation work, not a review note. You are asked whether to deliver.
+Checks that the whole thing works. `doc-writer` writes planned docs; `qa-guard` runs the CI
+checks and commits mechanical fixes. If the change touches user-facing UI, `ui-auditor`
+playtests it against the design; verified or inferred findings become fixes (the rest go to you), in at most two rounds.
+`reviewer` then audits the committed HEAD against the plan; its verdict gates the PR, with
+exemptions. A genuine bug found here is implementation work. You are asked whether to deliver.
 
 ### PHASE 6: DELIVER
 

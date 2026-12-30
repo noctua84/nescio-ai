@@ -279,6 +279,7 @@ CREW_GROUPS = [
     ]),
     ("VERIFY", [
         ("qa-guard", "runs the project's CI checks; fixes mechanical failures"),
+        ("ui-auditor", "playtests the running UI; measures it against the design"),
         ("reviewer", "audits for bugs, regressions, security"),
     ]),
     ("DOCUMENT", [

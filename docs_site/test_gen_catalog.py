@@ -135,7 +135,7 @@ def _make_repo(root: Path, agents: dict[str, str], skills: dict[str, str]) -> Pa
 
 #: The theme guidance carried by the roster assertions below. A themed checkout
 #: is the one way to fail them without having actually added or removed an
-#: agent, and the symptom (eleven unrouted philosopher names) does not look like
+#: agent, and the symptom (twelve unrouted philosopher names) does not look like
 #: its cause.
 #:
 #: Deliberately a static string: `scripts/apply_theme.py` is NOT imported to
@@ -435,7 +435,7 @@ class TestThemedRosterIsRefused(unittest.TestCase):
     Without this test that refusal is emergent -- it holds only because nobody
     has routed the aliases yet -- and a future author could delete it by adding
     them to the table, with no test going red. The failure message carries the
-    `apply_theme.py functional` hint, because an unexplained "eleven unrouted
+    `apply_theme.py functional` hint, because an unexplained "twelve unrouted
     agents" is the one failure mode whose cause does not resemble its symptom.
     """
 
@@ -447,7 +447,7 @@ class TestThemedRosterIsRefused(unittest.TestCase):
     #: together -- was routed into AGENT_GROUPS. In precisely the scenario the
     #: test exists to catch, it did not fire.
     #:
-    #: Source of truth: `scripts/_crew_common.PAIRS` (the nine word-pairs) plus
+    #: Source of truth: `scripts/_crew_common.PAIRS` (the ten word-pairs) plus
     #: `_crew_common.TIERED_AGENTS` resolved through `themed_name` (the two
     #: `archimedes-*` tier variants). Kept as a literal on purpose: this test
     #: builds *synthetic* fixture repos (see `_make_repo` below) rather than
@@ -477,6 +477,7 @@ class TestThemedRosterIsRefused(unittest.TestCase):
         "cato": "Guards the quality gate.",
         "callimachus": "Researches the documentation.",
         "cicero": "Writes the documentation.",
+        "zeuxis": "Playtests the running UI.",
     }
 
     def setUp(self) -> None:
@@ -493,7 +494,7 @@ class TestThemedRosterIsRefused(unittest.TestCase):
 
         Was an `assertRaises(CatalogError)` on `build_pages`; a themed tree no
         longer raises, it renders under 'Other'. Pinned instead: the roster
-        check reports every one of the eleven aliases as unrouted. Routing any
+        check reports every one of the twelve aliases as unrouted. Routing any
         of them -- the exact move that would publish philosopher names --
         shrinks this set and reds the test, which is the same protection the
         refusal gave.
@@ -527,7 +528,7 @@ class TestThemedRosterIsRefused(unittest.TestCase):
     def test_no_philosopher_alias_is_routed(self) -> None:
         """Asserted against the *whole* alias set -- see THEMED_AGENTS above.
 
-        Routing any one of the eleven reds this, which is the property the
+        Routing any one of the twelve reds this, which is the property the
         four-name version lacked.
         """
         routed = {n for _, bucket in gen_catalog.AGENT_GROUPS for n in bucket}
@@ -540,9 +541,9 @@ class TestThemedRosterIsRefused(unittest.TestCase):
         which `docs_site/` may not import). It only makes deleting an entry
         require a deliberate second edit, so the fixture cannot quietly rot back
         into the partial set that let a routed `socrates` through. The count is
-        nine `_crew_common.PAIRS` entries plus two `TIERED_AGENTS` variants.
+        ten `_crew_common.PAIRS` entries plus two `TIERED_AGENTS` variants.
         """
-        self.assertEqual(len(self.THEMED_AGENTS), 11)
+        self.assertEqual(len(self.THEMED_AGENTS), 12)
 
 
 class TestCountGuard(FixtureRepoMixin):

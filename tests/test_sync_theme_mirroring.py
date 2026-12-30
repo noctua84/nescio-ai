@@ -57,8 +57,8 @@ from _crew_common import renamed_agents  # noqa: E402
 
 AGENTS_DIR = ROOT / "agents"
 
-# The eleven (functional, themed) filename-stem pairs the theme renames —
-# nine PAIRS entries plus the two builder cost tiers. Derived the same way
+# The twelve (functional, themed) filename-stem pairs the theme renames —
+# ten PAIRS entries plus the two builder cost tiers. Derived the same way
 # `apply_theme.py` derives its own rename list, so this test cannot drift from
 # what the renderer actually does.
 RENAMES = renamed_agents("philosophers")
@@ -216,7 +216,7 @@ class AdditionThemedContentTest(_ThemedFixtureTestCase):
     """A genuinely new upstream charter is added, and its written bytes are themed.
 
     The new file's *name* is not one the renamer touches (it is not in the
-    eleven-file roster `renamed_agents` derives from `PAIRS`), but its
+    twelve-file roster `renamed_agents` derives from `PAIRS`), but its
     *content* is still passed through the same word-boundary transform every
     other charter in the materialised temp copy receives — `apply_theme`
     rewrites every `*.md` under the agents directory it is pointed at, not
@@ -282,7 +282,7 @@ class NoOverlapBetweenAddedAndDeletedTest(_ThemedFixtureTestCase):
 
 
 class RenamedAgentsAppearOnlyUnderThemedNamesTest(_ThemedFixtureTestCase):
-    """The eleven renamed charters show up in a themed plan only by their themed name.
+    """The twelve renamed charters show up in a themed plan only by their themed name.
 
     A themed operator reading a plan wants to see the tree they actually
     have. Functional stems (`agents/planner.md`) are meaningless noise in

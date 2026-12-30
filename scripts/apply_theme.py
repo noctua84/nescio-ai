@@ -5,7 +5,7 @@ The default agent names are functional (planner / advisor / reviewer / critic /
 builder / test-writer / qa-guard / doc-researcher / doc-writer). This renames
 those agents to philosophers (and back) — the agent files, their ``name:``
 frontmatter, and every cross-reference in the crew (charters + the
-orchestrator's ``subagent_type`` dispatches). Eleven files are renamed: the nine
+orchestrator's ``subagent_type`` dispatches). Twelve files are renamed: the ten
 word pairs plus the builder's two cost tiers (``builder-simple`` /
 ``builder-standard``). The remaining agents (orchestrator, scout, validator,
 librarian, explore, vision) are already functional and are left untouched.
@@ -371,7 +371,7 @@ def apply_theme(agents_dir: Path, target: str, *, dry_run: bool = False) -> int:
             else:
                 md.write_text(new, encoding="utf-8", newline="")
 
-    # 2) rename the eleven agent files (nine pairs + the two builder tiers).
+    # 2) rename the twelve agent files (ten pairs + the two builder tiers).
     #
     # The tiers must be renamed here as well as rewritten above: `-` is a
     # non-word character, so the `\bbuilder\b` rule already rewrote
@@ -383,7 +383,7 @@ def apply_theme(agents_dir: Path, target: str, *, dry_run: bool = False) -> int:
         if not src.exists():
             # On a repair pass most sources are legitimately gone — the earlier
             # run already renamed them, which is why only the stragglers remain.
-            # Warning on those would put nine "expected X not found" lines on
+            # Warning on those would put ten "expected X not found" lines on
             # stderr for every successful repair. A pair with *neither* file
             # present is still a real gap, and still warns.
             if not (repairing and dst.exists()):

@@ -109,7 +109,7 @@ read-only sandbox.
 
 ## Not emitted
 
-Ten charters are deliberately left out because they do not do their job on Codex.
+Eleven charters are deliberately left out because they do not do their job on Codex.
 Each is listed with the reason from `mapping.toml`:
 
 - `orchestrator` — Its value is Agent() dispatch to the crew, which Codex has no equivalent of; on Codex you drive the crew yourself.
@@ -120,6 +120,7 @@ Each is listed with the reason from `mapping.toml`:
 - `doc-writer` — Not in the v1 subset: it consumes doc-researcher's findings, and its documentation-only file boundary cannot be enforced per agent on Codex.
 - `scout` — Not in the v1 subset: it is a pre-planning step for planner, which is not emitted.
 - `test-writer` — Not in the v1 subset: the builder tiers already test-cover their own changes, and its test-directories-only boundary cannot be enforced per agent on Codex.
+- `ui-auditor` — Not in the v1 subset: dispatched only from the orchestrator's VERIFY phase, which Codex does not have.
 - `validator` — Not in the v1 subset: it reviews planner's plans, and planner is not emitted.
 - `vision` — Not in the v1 subset: it keeps large media out of the orchestrator's context, and there is no orchestrator on Codex.
 

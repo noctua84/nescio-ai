@@ -84,7 +84,7 @@ AGENT_GROUPS: list[tuple[str, list[str]]] = [
     # against brand/make_diagrams.CREW_GROUPS in order.
     ("Plan and challenge", ["planner", "validator", "critic", "advisor"]),
     ("Build", ["builder", "builder-standard", "builder-simple", "test-writer"]),
-    ("Verify", ["qa-guard", "reviewer"]),
+    ("Verify", ["qa-guard", "ui-auditor", "reviewer"]),
     # `doc-writer`'s charter says it does not write code, so Build was the only
     # fit among the original five buckets and a poor one. Its own bucket keeps
     # the research -> write pair adjacent.

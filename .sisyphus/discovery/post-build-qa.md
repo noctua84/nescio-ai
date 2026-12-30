@@ -162,3 +162,39 @@ LLM-only visual comparison (unreliable per research).
 - D11 confirmed: UNVERIFIED-only Critical/Major → PASS_WITH_FINDINGS + loud warning + `unverified_blockers` count.
 - D1 confirmed: functional name `ui-auditor`, classical `zeuxis`.
 - D13 (coordinator): override nudge plugs into existing harvest_nudge SessionStart hook.
+
+## PR B refresh (2026-12-28, branch `feat/ui-auditor-agent` from origin/main 58a0916, after 1.13.0)
+PR A (gate, pass 7/8, recorder) and the review turn-budget fix are merged. The PR B
+tasks B2–B6 in `.sisyphus/plans/post-build-qa.md` still hold. The drift is:
+- **Tripwire is now 600** (CLAUDE.md, PR 301). `scripts/_crew_common.py` is 399
+  lines, and about 8 roster lines keep it under 600, so **no `Module-check:` line is needed**.
+  `agents/orchestrator.md` is 995 lines (a charter, accepted); Step 2a adds under 30.
+- **VERIFY shape after PR A:** Step 0 docs (L622), Step 1 CI gate + audit + "Commit
+  the fixes" (L650–724), Step 2 QA audit "Mandatory before any PR" (L726). Step 2a
+  goes between L724 and L726. Fixes from Step 2a are builder tasks, committed before
+  Step 2, so the reviewer still audits the shipped tree.
+- **zeuxis report path** `docs/reports/…-ui-<topic>.md` is a `.md` under `docs/`,
+  which is exempt under D12. Committing it after the reviewer's verdict does not
+  invalidate the gate. zeuxis writes a Commit/Tree/Verdict header but never runs the recorder
+  (the hook only reads the reviewer's record).
+- **Themed-instance sync (one pass behind, no lockout).** `sync_from_upstream` renders
+  with dest's *old* PAIRS. The first sync therefore delivers `ui-auditor.md` under its
+  functional name. That is self-consistent: `name: ui-auditor` contains no roster
+  word, so the residue check does not fire. `zeuxis.md` appears on the next sync pass or
+  `apply_theme.py philosophers` run. This is why D1 picked `ui-auditor`. Put it in the PR body.
+- **Pins to edit:** `tests/test_agent_definitions.py:729` (WRITE_BOUNDED literal),
+  `tests/test_apply_theme.py:427` ThemeNamePinTest PAIRS literal,
+  `_crew_common.renamed_agents` docstring ("eleven … nine PAIRS" → twelve/ten),
+  `docs_site/catalog_groups.py:87` Verify bucket, `brand/make_diagrams.py:261`
+  CREW_GROUPS (+ regenerate the SVG). The Codex `[exclude]` table is in `harnesses/codex/mapping.toml`.
+  `docs_site/test_gen_theme.py` pins PAIR_RATIONALE == PAIRS.
+- **Installed crew is pre-PR-A.** `~/.claude/agents` points at the brain checkout,
+  which is not synced yet: no `pr_qa_gate` hook, no `record_qa_verdict.py`, and the
+  installed pyrrho is the old charter. In VERIFY, pass the new reviewer instructions
+  inline and run `python <worktree>/scripts/record_qa_verdict.py`, as PR A did.
+  The `ui-auditor` subagent type does not exist in this session either, so the live smoke
+  runs it as `general-purpose` with the charter text inline.
+- **Smoke prerequisites present:** Node 26.5, npm 11.11, and the Playwright browser cache
+  (`%LOCALAPPDATA%/ms-playwright`, chromium builds 1234/1254).
+- **Capture/diff helper:** none. A shipped helper is a scope-out (the agent writes
+  its Playwright/pixelmatch script into its own `mktemp -d`), so there are no helper tests.

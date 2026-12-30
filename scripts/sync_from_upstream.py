@@ -26,7 +26,7 @@ Theme-awareness, and the framing that produced it
 -------------------------------------------------
 
 An instance may be on the optional philosopher theme (`scripts/apply_theme.py`),
-which renames eleven agent charters — `agents/planner.md` -> `agents/plato.md` —
+which renames twelve agent charters — `agents/planner.md` -> `agents/plato.md` —
 and rewrites crew names in the prose of the rest. Compared naively against a
 canonical (functional) upstream, every one of those files is a filename upstream
 does not have and a filename dest does not have, so a themed instance **exactly
@@ -80,7 +80,7 @@ use, for the reason above: an untheme'd instance must never touch the cosmetic
 module. If that import fails on a themed instance the sync **refuses** — exit 2,
 nothing written. It does not fall back to treating the tree as unthemed. That
 fallback is tempting and it is wrong: its failure mode is not a smaller feature
-working less well, it is the exact destructive 11-added/11-deleted plan this
+working less well, it is the exact destructive 12-added/12-deleted plan this
 machinery exists to prevent. A fallback whose failure mode is destruction is not
 graceful degradation.
 
@@ -771,9 +771,9 @@ def _roster_without_representative(agents_dir: Path) -> dict[str, list[str]]:
       which today's untheme'd path is exactly right; and
     - a themed crew that has **lost its representative** — an operator who
       archived `agents/plato.md` because they do not use the planner — for
-      which today's untheme'd path is the fully destructive plan: ten
-      philosopher charters deleted, eleven functional ones added, and no
-      warning, because the ten survivors are internally self-consistent and
+      which today's untheme'd path is the fully destructive plan: eleven
+      philosopher charters deleted, twelve functional ones added, and no
+      warning, because the eleven survivors are internally self-consistent and
       `desynced_agents` has nothing to say.
 
     The roster is the evidence that separates them. Theme-*invariant* stems
@@ -936,8 +936,8 @@ def main(argv=None) -> int:
     # runs when the **dest** is themed, so it cannot see — let alone correct —
     # a themed *upstream* being synced into an **untheme'd** dest. That
     # combination takes the untheme'd branch and produces today's fully
-    # destructive plan in the opposite direction: eleven philosopher charters
-    # added, eleven functional ones deleted. `_is_nescio_checkout` requires only
+    # destructive plan in the opposite direction: twelve philosopher charters
+    # added, twelve functional ones deleted. `_is_nescio_checkout` requires only
     # `install.py` + `agents/`, so nothing else stops it.
     #
     # The cost is one `theme_representatives` call and **no import of the
@@ -962,7 +962,7 @@ def main(argv=None) -> int:
     # instance from which only `agents/plato.md` is missing has zero
     # representatives, classifies as None, is internally self-consistent (so
     # the desync warning below has nothing to say), and falls through to the
-    # untheme'd branch: eleven functional charters added, the ten surviving
+    # untheme'd branch: twelve functional charters added, the eleven surviving
     # philosopher charters deleted, silently. That is the exact destructive
     # plan this whole module exists to prevent, on a tree that is
     # unmistakably themed to anyone who looks at it. `_roster_without_
@@ -1016,8 +1016,8 @@ def main(argv=None) -> int:
     # early return — consulted the tree's one real consistency oracle on
     # whichever branch `detect_theme` happened to pick, and left the *other*
     # branch, the one a half-renamed tree is actually routed to, unguarded. And
-    # that branch is the destructive one for such a tree: the ten untouched
-    # philosopher charters read as ten deletions against a functional upstream,
+    # that branch is the destructive one for such a tree: the eleven untouched
+    # philosopher charters read as eleven deletions against a functional upstream,
     # sight unseen, because `detect_theme` cannot see past the one file it
     # trusts. Consulting the oracle before the branch, unconditionally, is what
     # closes that — not moving it to the other side of the same fork.
@@ -1121,7 +1121,7 @@ def main(argv=None) -> int:
     #
     # On failure this REFUSES. Do NOT add an identity fallback that treats the
     # tree as unthemed: its failure mode is not a smaller feature working less
-    # well, it is precisely the destructive 11-added/11-deleted plan this branch
+    # well, it is precisely the destructive 12-added/12-deleted plan this branch
     # exists to prevent. A fallback whose failure mode is destruction is not
     # degradation.
     try:

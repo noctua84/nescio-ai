@@ -326,6 +326,7 @@ Known gaps in the command parser:
 | QA verdict records | `<git-common-dir>/nescio-qa/<tree>.json` | Never; shared by all worktrees of a repo | Kept; a record is looked up by tree, so a changed tree needs a new one |
 | QA override log | `<git-common-dir>/nescio-qa/overrides.log` | Never | Kept until you delete it |
 | QA override watermark | `<git-common-dir>/nescio-qa/overrides.seen` | Never | Advanced each time the session-start reminder reports |
+| UI audit store | `<git-common-dir>/nescio-qa/ui/<YYYY-MM-DD-HHMM>-<topic>/` | Never; untracked; not read by the `pr_qa_gate` hook | Never pruned automatically; screenshots, pixel diffs, aria snapshots and `server.pid` written by `ui-auditor` |
 
 ## Source
 
