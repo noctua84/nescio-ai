@@ -80,7 +80,7 @@ use, for the reason above: an untheme'd instance must never touch the cosmetic
 module. If that import fails on a themed instance the sync **refuses** — exit 2,
 nothing written. It does not fall back to treating the tree as unthemed. That
 fallback is tempting and it is wrong: its failure mode is not a smaller feature
-working less well, it is the exact destructive 11-added/11-deleted plan this
+working less well, it is the exact destructive 12-added/12-deleted plan this
 machinery exists to prevent. A fallback whose failure mode is destruction is not
 graceful degradation.
 
@@ -1121,7 +1121,7 @@ def main(argv=None) -> int:
     #
     # On failure this REFUSES. Do NOT add an identity fallback that treats the
     # tree as unthemed: its failure mode is not a smaller feature working less
-    # well, it is precisely the destructive 11-added/11-deleted plan this branch
+    # well, it is precisely the destructive 12-added/12-deleted plan this branch
     # exists to prevent. A fallback whose failure mode is destruction is not
     # degradation.
     try:
