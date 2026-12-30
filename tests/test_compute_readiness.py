@@ -50,6 +50,7 @@ def _seed_trail(trail_dir: Path, name: str, records, *, watermark=None):
     path.write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
         encoding="utf-8",
+        newline="",
     )
     if watermark is not None:
         rs.write_watermark(rs.watermark_path(path), watermark)
@@ -744,6 +745,8 @@ class LineEndingsTest(unittest.TestCase):
             self._apply(memory, trail)
             data = path.read_bytes()
             self.assertNotIn(b"stale body", data)
+            self.assertIn(f"last_updated: {TODAY}\r\n".encode(), data)
+            self.assertTrue(all(line.endswith(b"\r\n") for line in data.splitlines(keepends=True)))
             # Every hand-written line kept its CRLF terminator; the write did
             # not silently rewrite the file's line endings.
             self.assertIn(
@@ -753,6 +756,22 @@ class LineEndingsTest(unittest.TestCase):
             )
             self.assertIn(b"custom_key: keep me\r\n", data)
             self.assertIn(cr.GENERATED_BEGIN.encode("utf-8"), data)
+
+    def test_append_inserts_missing_date_and_keeps_crlf_on_the_next_day(self):
+        text = "---\r\ncustom_key: keep me\r\n---\r\n# Notes\r\n"
+        first, disposition = cr.compose(text, _stats(), "2026-08-20")
+        self.assertEqual(disposition, "appended")
+        self.assertTrue(first.startswith(
+            "---\r\ncustom_key: keep me\r\nlast_updated: 2026-08-20\r\n---\r\n# Notes\r\n"
+        ))
+        self.assertTrue(all(line.endswith("\r\n") for line in first.splitlines(keepends=True)))
+        again, _ = cr.compose(first, _stats(), "2026-08-21")
+        self.assertEqual(again, first)
+
+    def test_bump_keeps_mixed_endings_outside_the_generated_block(self):
+        text = "---\r\nname: example\nlast_updated: old\r\n---\r\n# Notes\n"
+        out, _ = cr.compose(text, _stats(), "2026-08-20")
+        self.assertTrue(out.startswith(text.replace("old", "2026-08-20")))
 
     def test_crlf_file_is_idempotent_after_the_first_write(self):
         with tempfile.TemporaryDirectory() as d:
