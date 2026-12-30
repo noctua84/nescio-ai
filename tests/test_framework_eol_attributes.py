@@ -18,6 +18,16 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import sync_from_upstream as sfu  # noqa: E402
 
 POLICY = "* text=auto eol=lf"
+# A nested `* text=auto` re-enables `text` inside the directory, overriding the
+# root `binary` rules, so the nested file has to repeat them.
+BINARY_LINES = [
+    "*.woff2 binary",
+    "*.ttf   binary",
+    "*.otf   binary",
+    "*.png   binary",
+    "*.ico   binary",
+    "*.pdf   binary",
+]
 
 
 def _synced_dirs():
@@ -45,6 +55,27 @@ class NestedAttributesPinTest(unittest.TestCase):
                 attr = ROOT / rel / ".gitattributes"
                 self.assertTrue(attr.is_file(), f"{rel}/.gitattributes is missing")
                 self.assertIn(POLICY, _active_lines(attr))
+
+    def test_every_synced_directory_keeps_binary_rules(self):
+        for rel in _synced_dirs():
+            with self.subTest(directory=rel):
+                active = _active_lines(ROOT / rel / ".gitattributes")
+                for line in BINARY_LINES:
+                    self.assertIn(line, active)
+
+    def test_nested_attribute_files_are_byte_identical(self):
+        # One policy, seven copies: any drift (e.g. an extra `*.md eol=crlf` in
+        # one directory) is a bug, so pin them against each other.
+        dirs = _synced_dirs()
+        self.assertGreater(len(dirs), 1)
+        reference = (ROOT / dirs[0] / ".gitattributes").read_bytes()
+        for rel in dirs[1:]:
+            with self.subTest(directory=rel):
+                self.assertEqual(
+                    (ROOT / rel / ".gitattributes").read_bytes(),
+                    reference,
+                    f"{rel}/.gitattributes differs from {dirs[0]}/.gitattributes",
+                )
 
     def test_root_gitattributes_stays_instance_owned(self):
         self.assertNotIn(".gitattributes", sfu.FRAMEWORK_PATHS)
@@ -84,12 +115,11 @@ class CheckoutBehaviourTest(unittest.TestCase):
         _git(src, "config", "user.name", "t")
         # Store LF in the index regardless of platform or the host's autocrlf.
         _git(src, "config", "core.autocrlf", "false")
-        (src / "agents").mkdir()
-        (src / "scripts").mkdir()
-        (src / "agents" / "a.md").write_bytes(b"# a\nline\n")
-        (src / "scripts" / "run.sh").write_bytes(b"#!/bin/sh\necho hi\n")
-        if with_attributes:
-            for d in ("agents", "scripts"):
+        for d in _synced_dirs():
+            (src / d).mkdir()
+            (src / d / "a.md").write_bytes(b"# a\nline\n")
+            (src / d / "run.sh").write_bytes(b"#!/bin/sh\necho hi\n")
+            if with_attributes:
                 shutil.copyfile(ROOT / d / ".gitattributes", src / d / ".gitattributes")
         _git(src, "add", "-A")
         _git(src, "commit", "-q", "-m", "init")
@@ -99,14 +129,19 @@ class CheckoutBehaviourTest(unittest.TestCase):
 
     def test_control_without_attributes_checks_out_crlf(self):
         out = self._checkout(with_attributes=False)
-        data = (out / "agents" / "a.md").read_bytes()
-        self.assertIn(b"\r\n", data, "control case no longer reproduces the bug")
+        for d in _synced_dirs():
+            with self.subTest(directory=d):
+                data = (out / d / "a.md").read_bytes()
+                self.assertIn(
+                    b"\r\n", data, "control case no longer reproduces the bug"
+                )
 
     def test_with_nested_attributes_checks_out_lf(self):
         out = self._checkout(with_attributes=True)
-        for rel in ("agents/a.md", "scripts/run.sh"):
-            with self.subTest(file=rel):
-                self.assertNotIn(b"\r", (out / rel).read_bytes())
+        for d in _synced_dirs():
+            for name in ("a.md", "run.sh"):
+                with self.subTest(file=f"{d}/{name}"):
+                    self.assertNotIn(b"\r", (out / d / name).read_bytes())
 
 
 if __name__ == "__main__":

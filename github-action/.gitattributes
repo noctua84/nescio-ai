@@ -8,3 +8,13 @@
 # The policy therefore travels with the directory.
 
 * text=auto eol=lf
+
+# The root .gitattributes marks these binary, but a nested `* text=auto` takes
+# precedence inside this directory, so a root rule's -text does not reach past it.
+# Repeat the binary rules here.
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.png   binary
+*.ico   binary
+*.pdf   binary
