@@ -49,7 +49,7 @@ def _make_instance(root: Path, theme: str) -> Path:
     """installer + a real copy of `agents/`, converged onto `theme`.
 
     Seeded from this repo's own `agents/` rather than a synthetic fixture so
-    the renderer runs over the real eleven-file roster, matching the shape of
+    the renderer runs over the real twelve-file roster, matching the shape of
     `ApplyThemeRoundTripTest` (`tests/test_apply_theme.py:79-93`). Theme is
     *read off the tree first and only converged if it disagrees*: this repo
     may itself be shipped on either theme (`tests` is inside
