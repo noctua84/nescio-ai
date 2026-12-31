@@ -291,6 +291,36 @@ challenges plus the chosen resolution into an ADR under `~/.claude/memory/repo/<
 (absolute — a relative `memory/...` resolves against the session's working directory, which in a
 product checkout has no `memory/`).
 
+### Amendment Re-evaluation (before presenting the plan)
+
+An amendment is evidence about the plan, not just an edit to it. When any
+amendment is folded into the plan — from `critic`, `validator` or the user — do
+not present the plan yet:
+
+1. **Log it.** Append it to the plan's `## Amendments` section with its source,
+   the reason, the tasks it touches, and the success criteria or guarantees it
+   affects.
+2. **Classify it** *local* or *design*. A design amendment shows part of the plan
+   was wrong, not merely incomplete. The patch-on-patch signal is a second
+   amendment to the same area, or one that exists to fix an earlier amendment.
+   On that signal, stop patching: send that section back to `planner` to re-plan
+   it as a whole, and record the old approach as rejected, with the reason.
+3. **Re-check it.** Re-dispatch `validator` on the amended plan with one added
+   instruction: "check every amendment against the Success Criteria; an
+   amendment that breaks one is a contradiction." For design amendments, also
+   re-dispatch `critic` on **the amended delta only**, with the Amendments log.
+4. **Check intent.** Restate the original objective from triage and the
+   Discovery Brief in one line and compare it with the plan as amended. If the
+   plan now serves a different or wider goal, name the chain (original →
+   amendment 1 → amendment 2 → now) and put the drift to the user: accept it, or
+   cut back. Do not resolve it silently.
+5. **Bound it.** Run at most 2 re-evaluation rounds. If round 2 still produces
+   design amendments the plan is not converging: stop and take it to the user
+   with the Amendments log.
+
+Classify before re-checking, so a design defect is re-planned before `validator`
+spends a pass on a patch that will be thrown away.
+
 ### Delivery Boundary Check (before presenting the plan)
 
 Does this plan cross **independent delivery boundaries** — separate repos,
@@ -534,7 +564,10 @@ Agent(
    read and edit the code, so their incidental findings are the highest-value
    thing they produce after the code itself — today's findings are the brief
    for tomorrow's spawned task. Do not act on them now (that is scope drift);
-   do not drop them either.
+   do not drop them either. **A deviation that changes a task's design or an
+   interface guarantee is an amendment, not a finding to carry:** run steps 1–4
+   of Amendment Re-evaluation (PHASE 3) on it before the next wave. Other
+   deviations stay on the list for DELIVER.
 
 ### Test Phase Dispatch
 
