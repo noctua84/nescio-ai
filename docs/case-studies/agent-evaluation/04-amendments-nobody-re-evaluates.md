@@ -141,12 +141,12 @@ The order matters. Classifying first means a design defect is re-planned before
 
 In After Each Task, rule 5, a builder `<deviation>` that changes a task's design
 or an interface guarantee is an amendment. Run 4a's steps 1–5 on it before the
-next wave. If that sends a section back to re-plan, the re-planned section
-returns to the user for re-approval before the next wave, and step 5's 2-round
-bound applies there too: a design change must not reach execution unseen, and a
-deviation that recurs wave after wave must not loop. Other deviations stay as
-they are: collected for DELIVER. The Scope-Drift Reflex points at step 4, so the
-reflex and the amendment check are one habit, not two.
+next wave. Any design-class amendment returns to the user for re-approval before
+the next wave, with the re-planned section if step 2 sent one back, and step 5's
+2-round bound applies there too: a design change must not reach execution
+unseen, and a deviation that recurs wave after wave must not loop. Other
+deviations stay as they are: collected for DELIVER. The Scope-Drift Reflex points
+at step 4, so the reflex and the amendment check are one habit, not two.
 
 The "Present the plan" template gains a one-line `### Amendments` slot: each
 amendment with its class, or "none".

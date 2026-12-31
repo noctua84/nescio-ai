@@ -577,9 +577,10 @@ Agent(
    for tomorrow's spawned task. Do not act on them now (that is scope drift);
    do not drop them either. **A deviation that changes a task's design or an
    interface guarantee is an amendment, not a finding to carry:** run steps 1–5
-   of Amendment Re-evaluation (PHASE 3) on it before the next wave. If that sends
-   a section back to re-plan, the re-planned section returns to the user for
-   re-approval before the next wave, and the 2-round bound applies there too.
+   of Amendment Re-evaluation (PHASE 3) on it before the next wave. Any
+   amendment step 2 classifies *design* returns to the user for re-approval
+   before the next wave (with the re-planned section, if step 2 sent one back),
+   and the 2-round bound applies there too.
    Other deviations stay on the list for DELIVER.
 
 ### Test Phase Dispatch

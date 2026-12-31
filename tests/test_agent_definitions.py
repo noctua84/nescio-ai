@@ -3356,6 +3356,7 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             "steps 1–5 of Amendment Re-evaluation",
             "before the next wave",
             "returns to the user for re-approval before the next wave",
+            "Any amendment step 2 classifies *design* returns to the user for re-approval",
             "the 2-round bound applies there too",
             "Other deviations stay on the list for DELIVER",
         ):
