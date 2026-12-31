@@ -145,10 +145,10 @@ or an interface guarantee is an amendment. Run 4a's steps 1–5 on it before the
 next wave. Every such amendment, one from a design- or guarantee-changing
 deviation, returns to the user for re-approval before the next wave, with the
 re-planned section if step 2 sent one back, and step 5's 2-round bound applies
-there too: a design change must not reach execution
-unseen, and a deviation that recurs wave after wave must not loop. Other
-deviations stay as they are: collected for DELIVER. The Scope-Drift Reflex points
-at step 4, so the reflex and the amendment check are one habit, not two.
+there too: a design change must not reach execution unseen, and a deviation
+that recurs wave after wave must not loop. Other deviations stay as they are:
+collected for DELIVER. The Scope-Drift Reflex points at step 4, so the reflex
+and the amendment check are one habit, not two.
 
 The "Present the plan" template gains a one-line `### Amendments` slot: each
 amendment with its class, or "none".
@@ -246,12 +246,13 @@ This was considered and ruled out.
   (Amendment Re-evaluation), `agents/planner.md`, `agents/critic.md`,
   `agents/validator.md` (the explicit REJECT ground), and the
   `TestAmendmentReEvaluation` pins. The §5 benchmark has not been run.
-- **Cost.** The step fires on any amendment, so it adds one `validator` pass per
-  amended plan. A plan with no `critic` run pays only that pass, unless the
-  amendment carries a sensitivity flag, whatever its class: that fires the delta
-  `critic`. A design amendment on a plan `critic` already reviewed adds one
-  scoped `critic` pass. That is small next to
-  one cross-repo follow-up PR. It is not yet measured.
+- **Cost.** The step fires on any amendment, so every amended plan pays one
+  `validator` pass. A delta `critic` pass is added for any amendment that
+  carries a sensitivity flag, whatever its class, and for a design amendment on
+  a plan `critic` already reviewed. That is small next to one cross-repo
+  follow-up PR. It is not yet measured. Known limit: an amendment that grows a
+  Trivial or Bug-fix plan into a class that would fire `critic` is not
+  re-triaged.
 - **Local or design is a judgement call.** The patch-on-patch signal is a
   heuristic. P1 and P2 in §5 test it, and its wording may need tuning once
   measured.

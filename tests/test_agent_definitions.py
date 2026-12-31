@@ -3308,6 +3308,7 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             "check every amendment against the Success Criteria",
             "an amendment that breaks one is a contradiction",
             f"`{_themed('critic')}` on **the amended delta only**",
+            f"a design amendment on a plan `{_themed('critic')}` already reviewed",
             "the Discovery Brief digest",
             "not to repeat round-1 challenges",
         ):
