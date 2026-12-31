@@ -309,12 +309,14 @@ not present the plan yet:
    **Rejected approach** field.
 3. **Re-check it.** Re-dispatch `validator` on the amended plan with one added
    instruction: "check every amendment against the Success Criteria; an
-   amendment that breaks one is a contradiction." For design amendments, also
-   re-dispatch `critic` on **the amended delta only**, with the Amendments log,
+   amendment that breaks one is a contradiction."
+   Re-dispatch `critic` on **the amended delta only**, with the Amendments log,
    the Discovery Brief digest, and an instruction not to repeat round-1
-   challenges. If `critic` was not fired for this plan (Trivial or Bug-fix, no
-   sensitivity flag), the `validator` re-check alone suffices, unless the
-   amendment itself carries a sensitivity flag: then fire `critic` on the delta.
+   challenges, when the amendment carries a sensitivity flag, whatever its class,
+   or when it is a design amendment on a plan `critic` already reviewed. If
+   `critic` was not fired for this plan (Trivial or Bug-fix, no sensitivity
+   flag), the `validator` re-check alone suffices for any amendment without a
+   sensitivity flag.
 4. **Check intent.** Restate the original objective from triage and the
    Discovery Brief in one line and compare it with the plan as amended. If the
    plan now serves a different or wider goal, name the chain (original →
@@ -577,10 +579,10 @@ Agent(
    for tomorrow's spawned task. Do not act on them now (that is scope drift);
    do not drop them either. **A deviation that changes a task's design or an
    interface guarantee is an amendment, not a finding to carry:** run steps 1–5
-   of Amendment Re-evaluation (PHASE 3) on it before the next wave. Any
-   amendment step 2 classifies *design* returns to the user for re-approval
-   before the next wave (with the re-planned section, if step 2 sent one back),
-   and the 2-round bound applies there too.
+   of Amendment Re-evaluation (PHASE 3) on it before the next wave. Every such
+   amendment returns to the user for re-approval before the next wave (with the
+   re-planned section, if step 2 sent one back), and the 2-round bound applies
+   there too.
    Other deviations stay on the list for DELIVER.
 
 ### Test Phase Dispatch

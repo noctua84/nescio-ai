@@ -118,13 +118,14 @@ After the `critic` dispatch, and before "Present the plan", add:
 >    as rejected, with the reason, in the entry's **Rejected approach** field.
 > 3. **Re-check it.** Re-dispatch `validator` on the amended plan with one added
 >    instruction: "check every amendment against the Success Criteria; an
->    amendment that breaks one is a contradiction." For design amendments, also
->    re-dispatch `critic` on **the amended delta only**, with the Amendments log,
+>    amendment that breaks one is a contradiction."
+>    Re-dispatch `critic` on **the amended delta only**, with the Amendments log,
 >    the Discovery Brief digest, and an instruction not to repeat round-1
->    challenges. If `critic` was not fired for this plan (Trivial or Bug-fix,
->    no sensitivity flag), the `validator` re-check alone suffices, unless the
->    amendment itself carries a sensitivity flag: then fire `critic` on the
->    delta.
+>    challenges, when the amendment carries a sensitivity flag, whatever its
+>    class, or when it is a design amendment on a plan `critic` already
+>    reviewed. If `critic` was not fired for this plan (Trivial or Bug-fix, no
+>    sensitivity flag), the `validator` re-check alone suffices for any amendment
+>    without a sensitivity flag.
 > 4. **Check intent.** Restate the original objective from triage and the
 >    Discovery Brief in one line. Compare it with the plan as amended. If the
 >    plan now serves a different or wider goal, name the chain (original →
@@ -141,9 +142,10 @@ The order matters. Classifying first means a design defect is re-planned before
 
 In After Each Task, rule 5, a builder `<deviation>` that changes a task's design
 or an interface guarantee is an amendment. Run 4a's steps 1–5 on it before the
-next wave. Any design-class amendment returns to the user for re-approval before
-the next wave, with the re-planned section if step 2 sent one back, and step 5's
-2-round bound applies there too: a design change must not reach execution
+next wave. Every such amendment, one from a design- or guarantee-changing
+deviation, returns to the user for re-approval before the next wave, with the
+re-planned section if step 2 sent one back, and step 5's 2-round bound applies
+there too: a design change must not reach execution
 unseen, and a deviation that recurs wave after wave must not loop. Other
 deviations stay as they are: collected for DELIVER. The Scope-Drift Reflex points
 at step 4, so the reflex and the amendment check are one habit, not two.
@@ -246,8 +248,9 @@ This was considered and ruled out.
   `TestAmendmentReEvaluation` pins. The §5 benchmark has not been run.
 - **Cost.** The step fires on any amendment, so it adds one `validator` pass per
   amended plan. A plan with no `critic` run pays only that pass, unless the
-  amendment itself carries a sensitivity flag. A design amendment on a plan
-  `critic` already reviewed adds one scoped `critic` pass. That is small next to
+  amendment carries a sensitivity flag, whatever its class: that fires the delta
+  `critic`. A design amendment on a plan `critic` already reviewed adds one
+  scoped `critic` pass. That is small next to
   one cross-repo follow-up PR. It is not yet measured.
 - **Local or design is a judgement call.** The patch-on-patch signal is a
   heuristic. P1 and P2 in §5 test it, and its wording may need tuning once

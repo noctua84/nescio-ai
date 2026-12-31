@@ -3318,7 +3318,8 @@ class TestAmendmentReEvaluation(unittest.TestCase):
         for phrase in (
             "was not fired for this plan",
             "the `validator` re-check alone suffices",
-            "unless the amendment itself carries a sensitivity flag",
+            "carries a sensitivity flag, whatever its class",
+            "for any amendment without a sensitivity flag",
         ):
             self.assertIn(phrase, step, f"the no-critic rule does not say {phrase!r}")
 
@@ -3356,7 +3357,7 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             "steps 1–5 of Amendment Re-evaluation",
             "before the next wave",
             "returns to the user for re-approval before the next wave",
-            "Any amendment step 2 classifies *design* returns to the user for re-approval",
+            "Every such amendment returns to the user for re-approval",
             "the 2-round bound applies there too",
             "Other deviations stay on the list for DELIVER",
         ):
