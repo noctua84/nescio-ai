@@ -229,6 +229,18 @@ from _crew_common import THEME_INVARIANT_ROSTER, expected_roster  # noqa: E402
 # `sys.path` for pytest. Without it, an instance receives the test suite but not
 # the wiring that makes it importable, and collection fails with
 # `ModuleNotFoundError` for `hooks`/`scripts` the moment a test imports them.
+#
+# Every synced *directory* carries its own `.gitattributes` (`* text=auto eol=lf`).
+# The root `.gitattributes` is instance-owned and deliberately NOT listed here (it
+# may hold instance rules such as LFS), so the line-ending policy has to travel
+# inside each directory. Without it, Git for Windows `core.autocrlf=true` checks
+# the LF-in-index files out as CRLF in an instance. `_iter_files` walks dotfiles,
+# so these files sync like any other; `tests/test_framework_eol_attributes.py`
+# pins the set.
+# The root-level synced files (`conftest.py`, `install.py`, `pyproject.toml`,
+# `uv.lock`, `CONTRIBUTING.md`, `LICENSE`, `*.example`) sit outside every nested
+# attribute file, so they may be CRLF in an instance; nothing depends on their
+# line endings.
 FRAMEWORK_PATHS = [
     "agents",
     "skills",

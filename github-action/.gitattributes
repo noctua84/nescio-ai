@@ -1,0 +1,20 @@
+# Framework-owned line-ending policy. Do not edit in an instance: it is
+# overwritten by sync_from_upstream.py.
+#
+# A synced instance does not receive the framework root .gitattributes (that file
+# is instance-owned), so without this file Git for Windows core.autocrlf=true
+# checks these LF-in-index files out as CRLF. That breaks the tier renderer, the
+# hook and review-script shebang/LF checks, and the stale-charter comparison.
+# The policy therefore travels with the directory.
+
+* text=auto eol=lf
+
+# The root .gitattributes marks these binary, but a nested `* text=auto` takes
+# precedence inside this directory, so a root rule's -text does not reach past it.
+# Repeat the binary rules here.
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.png   binary
+*.ico   binary
+*.pdf   binary
