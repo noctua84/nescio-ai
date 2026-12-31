@@ -118,7 +118,11 @@ deviation):
   **Tasks touched**: task numbers
   **Criteria affected**: success criteria or guarantees it bears on
   **Class**: local | design
+  **Rejected approach**: (design class only) the old approach and why it was dropped
 ```
+
+When re-planning a section sent back by an amendment, keep the `## Amendments`
+log and fill that entry's **Rejected approach** field.
 
 ### Complexity Classification
 

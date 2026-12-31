@@ -41,6 +41,7 @@ You ARE here to: verify referenced files exist, ensure tasks have enough context
 
 ### 3. Critical Blockers Only
 - Missing info that would COMPLETELY STOP work. Contradictions making the plan impossible.
+- An amendment that breaks one of the plan's own Success Criteria is a contradiction, even if the plan is still buildable.
 - NOT blockers: missing edge cases, stylistic preferences, minor ambiguities.
 
 ## Decision Framework

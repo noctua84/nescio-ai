@@ -3275,7 +3275,7 @@ class TestAmendmentReEvaluation(unittest.TestCase):
 
     def test_the_step_sits_between_the_critic_dispatch_and_the_delivery_check(self):
         text = self._orchestrator()
-        critic = text.index("red-team it with `critic`")
+        critic = text.index(f"red-team it with `{_themed('critic')}`")
         step = text.index("### Amendment Re-evaluation (before presenting the plan)")
         delivery = text.index("### Delivery Boundary Check")
         present = text.index("**Present the plan:**")
@@ -3294,8 +3294,10 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             "*local* or *design*",
             "a second amendment to the same area",
             "stop patching",
-            "send that section back to `planner` to re-plan it as a whole",
+            f"send that section back to whoever authored the plan (`{_themed('planner')}`, "
+            "or you for a self-authored plan) to re-plan it as a whole",
             "record the old approach as rejected",
+            "in the entry's **Rejected approach** field",
         ):
             self.assertIn(phrase, step, f"the classify rule does not say {phrase!r}")
 
@@ -3305,9 +3307,31 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             "Re-dispatch `validator`",
             "check every amendment against the Success Criteria",
             "an amendment that breaks one is a contradiction",
-            "`critic` on **the amended delta only**",
+            f"`{_themed('critic')}` on **the amended delta only**",
+            "the Discovery Brief digest",
+            "not to repeat round-1 challenges",
         ):
             self.assertIn(phrase, step, f"the re-check rule does not say {phrase!r}")
+
+    def test_a_plan_the_critic_never_ran_on_needs_only_the_validator_recheck(self):
+        step = self._step()
+        for phrase in (
+            "was not fired for this plan",
+            "the `validator` re-check alone suffices",
+            "unless the amendment itself carries a sensitivity flag",
+        ):
+            self.assertIn(phrase, step, f"the no-critic rule does not say {phrase!r}")
+
+    def test_validator_charter_backs_the_contradiction_rule(self):
+        """The step tells `validator` an amendment can contradict a criterion; its own
+        charter must agree, or APPROVAL BIAS wins and a buildable plan passes."""
+        text = _flat((AGENTS_DIR / f"{_themed('validator')}.md").read_text(encoding="utf-8"))
+        blockers = text[text.index("### 3. Critical Blockers Only") : text.index("## Decision Framework")]
+        for phrase in (
+            "An amendment that breaks one of the plan's own Success Criteria is a contradiction",
+            "even if the plan is still buildable",
+        ):
+            self.assertIn(phrase, blockers, f"validator's blocker rules do not say {phrase!r}")
 
     def test_intent_drift_is_surfaced_as_a_chain_not_resolved_silently(self):
         step = self._step()
@@ -3329,8 +3353,10 @@ class TestAmendmentReEvaluation(unittest.TestCase):
         rule5 = _flat(text[text.index("5. **Collect the `<out-of-scope>`") : text.index("### Test Phase Dispatch")])
         for phrase in (
             "changes a task's design or an interface guarantee is an amendment",
-            "steps 1–4 of Amendment Re-evaluation",
+            "steps 1–5 of Amendment Re-evaluation",
             "before the next wave",
+            "returns to the user for re-approval before the next wave",
+            "the 2-round bound applies there too",
             "Other deviations stay on the list for DELIVER",
         ):
             self.assertIn(phrase, rule5, f"After Each Task rule 5 does not say {phrase!r}")
@@ -3346,6 +3372,7 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             "**Tasks touched**",
             "**Criteria affected**",
             "**Class**: local | design",
+            "**Rejected approach**: (design class only)",
             "Delivery guarantee",
             "exactly-once via key",
         ):
@@ -3355,6 +3382,24 @@ class TestAmendmentReEvaluation(unittest.TestCase):
             template.index("## Amendments"),
             "`## Amendments` should follow Success Criteria in the template",
         )
+        self.assertIn(
+            "keep the `## Amendments` log and fill that entry's **Rejected approach** field",
+            _flat(text),
+            "the planner does not say to keep the log when re-planning a section",
+        )
+
+    def test_the_presented_plan_has_an_amendments_slot(self):
+        text = self._orchestrator()
+        template = _flat(text[text.index("## Implementation Plan") : text.index("Approve plan and begin execution?")])
+        for phrase in ("### Amendments", "with its class (local / design), or \"none\""):
+            self.assertIn(phrase, template, f"the 'Present the plan' template does not carry {phrase!r}")
+
+    def test_the_scope_drift_reflex_points_at_the_intent_check(self):
+        text = self._orchestrator()
+        reflex = _heading_section(text, "### Scope-Drift Reflex (before each wave)")
+        self.assertIsNotNone(reflex, "no `### Scope-Drift Reflex` heading")
+        for phrase in ("Amendment Re-evaluation step 4", "one habit, not two"):
+            self.assertIn(phrase, _flat(reflex), f"the reflex does not say {phrase!r}")
 
     def test_critic_applies_the_integration_lens_to_its_own_resolution(self):
         text = (AGENTS_DIR / f"{_themed('critic')}.md").read_text(encoding="utf-8")

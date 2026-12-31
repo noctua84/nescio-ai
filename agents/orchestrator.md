@@ -303,12 +303,18 @@ not present the plan yet:
 2. **Classify it** *local* or *design*. A design amendment shows part of the plan
    was wrong, not merely incomplete. The patch-on-patch signal is a second
    amendment to the same area, or one that exists to fix an earlier amendment.
-   On that signal, stop patching: send that section back to `planner` to re-plan
-   it as a whole, and record the old approach as rejected, with the reason.
+   On that signal, stop patching: send that section back to whoever authored the
+   plan (`planner`, or you for a self-authored plan) to re-plan it as a whole, and
+   record the old approach as rejected, with the reason, in the entry's
+   **Rejected approach** field.
 3. **Re-check it.** Re-dispatch `validator` on the amended plan with one added
    instruction: "check every amendment against the Success Criteria; an
    amendment that breaks one is a contradiction." For design amendments, also
-   re-dispatch `critic` on **the amended delta only**, with the Amendments log.
+   re-dispatch `critic` on **the amended delta only**, with the Amendments log,
+   the Discovery Brief digest, and an instruction not to repeat round-1
+   challenges. If `critic` was not fired for this plan (Trivial or Bug-fix, no
+   sensitivity flag), the `validator` re-check alone suffices, unless the
+   amendment itself carries a sensitivity flag: then fire `critic` on the delta.
 4. **Check intent.** Restate the original objective from triage and the
    Discovery Brief in one line and compare it with the plan as amended. If the
    plan now serves a different or wider goal, name the chain (original →
@@ -344,6 +350,9 @@ The labels are part of the plan, not an afterthought at delivery time.
 
 ### Devil's Advocate
 [`critic` verdict — Plan holds / Minor concerns / Material objections / Stop; key challenges. Omit this line when `critic` wasn't fired.]
+
+### Amendments
+[Each amendment with its class (local / design), or "none".]
 
 ### Execution Strategy
 - **Parallel tasks**: [which tasks can run simultaneously]
@@ -408,6 +417,8 @@ Before dispatching a wave, restate the **original task** in one line and confirm
 Drift that is still *worth doing* is not dropped — it is placed. Run it through
 **Work Placement** (see ORCHESTRATION PRINCIPLES) and, in almost every case,
 spawn it: work discovered mid-wave is by definition not what the user asked for.
+For amendments to the plan itself, the same restate-and-compare is Amendment
+Re-evaluation step 4 (the intent check): one habit, not two.
 
 ### Per-Task Dispatch
 
@@ -565,9 +576,11 @@ Agent(
    thing they produce after the code itself — today's findings are the brief
    for tomorrow's spawned task. Do not act on them now (that is scope drift);
    do not drop them either. **A deviation that changes a task's design or an
-   interface guarantee is an amendment, not a finding to carry:** run steps 1–4
-   of Amendment Re-evaluation (PHASE 3) on it before the next wave. Other
-   deviations stay on the list for DELIVER.
+   interface guarantee is an amendment, not a finding to carry:** run steps 1–5
+   of Amendment Re-evaluation (PHASE 3) on it before the next wave. If that sends
+   a section back to re-plan, the re-planned section returns to the user for
+   re-approval before the next wave, and the 2-round bound applies there too.
+   Other deviations stay on the list for DELIVER.
 
 ### Test Phase Dispatch
 

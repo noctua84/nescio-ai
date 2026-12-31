@@ -90,7 +90,7 @@ There are three questions, each with an owner the crew already has.
 
 | Question | Why it matters | Natural owner |
 |---|---|---|
-| **Does the plan still hold?** Does any amendment contradict a success criterion, or change a guarantee that other tasks rely on? | Catches the incident in §1 mechanically. | `validator`: contradiction is already one of its REJECT grounds. |
+| **Does the plan still hold?** Does any amendment contradict a success criterion, or change a guarantee that other tasks rely on? | Catches the incident in §1 mechanically. | `validator`: "Plan contradicts itself" was already a REJECT ground, but its charter read that as "impossible" and told it to approve a buildable plan. `validator.md` now names an amendment that breaks a Success Criterion as a contradiction. |
 | **Patch or re-plan?** Does the amendment fix a symptom of a defect in the plan's design? | A patch on a defect tends to need another patch. The fix belongs at the design level. | `critic`: stress-testing the chosen approach is its charter. |
 | **Has the plan drifted?** Do the amendments, taken together, still serve the original objective? | Each amendment can be reasonable on its own while the sum wanders off. Drift is not wrong, but it must be visible and chosen. | Orchestrator: it holds the original request and already runs the Scope-Drift Reflex. |
 
@@ -113,12 +113,18 @@ After the `critic` dispatch, and before "Present the plan", add:
 >    that part of the plan was wrong, not merely incomplete. The patch-on-patch
 >    signal is a second amendment to the same area, or an amendment that exists
 >    to fix an earlier one. On that signal, stop patching. Send that section
->    back to `planner` to re-plan it as a whole, and record the old approach as
->    rejected, with the reason.
+>    back to whoever authored the plan (`planner`, or the orchestrator for a
+>    self-authored plan) to re-plan it as a whole, and record the old approach
+>    as rejected, with the reason, in the entry's **Rejected approach** field.
 > 3. **Re-check it.** Re-dispatch `validator` on the amended plan with one added
 >    instruction: "check every amendment against the Success Criteria; an
 >    amendment that breaks one is a contradiction." For design amendments, also
->    re-dispatch `critic` on **the amended delta only**, with the Amendments log.
+>    re-dispatch `critic` on **the amended delta only**, with the Amendments log,
+>    the Discovery Brief digest, and an instruction not to repeat round-1
+>    challenges. If `critic` was not fired for this plan (Trivial or Bug-fix,
+>    no sensitivity flag), the `validator` re-check alone suffices, unless the
+>    amendment itself carries a sensitivity flag: then fire `critic` on the
+>    delta.
 > 4. **Check intent.** Restate the original objective from triage and the
 >    Discovery Brief in one line. Compare it with the plan as amended. If the
 >    plan now serves a different or wider goal, name the chain (original →
@@ -134,9 +140,16 @@ The order matters. Classifying first means a design defect is re-planned before
 ### 4b. Orchestrator, PHASE 4: the same trigger after approval
 
 In After Each Task, rule 5, a builder `<deviation>` that changes a task's design
-or an interface guarantee is an amendment. Run 4a's steps 1–4 on it before the
-next wave. Other deviations stay as they are: collected for DELIVER. This makes
-the Scope-Drift Reflex and the amendment check one habit, not two.
+or an interface guarantee is an amendment. Run 4a's steps 1–5 on it before the
+next wave. If that sends a section back to re-plan, the re-planned section
+returns to the user for re-approval before the next wave, and step 5's 2-round
+bound applies there too: a design change must not reach execution unseen, and a
+deviation that recurs wave after wave must not loop. Other deviations stay as
+they are: collected for DELIVER. The Scope-Drift Reflex points at step 4, so the
+reflex and the amendment check are one habit, not two.
+
+The "Present the plan" template gains a one-line `### Amendments` slot: each
+amendment with its class, or "none".
 
 ### 4c. `planner`: give amendments somewhere to live
 
@@ -144,7 +157,9 @@ Add two parts to the plan template:
 
 - An **`## Amendments`** section, empty when the plan is first written, with one
   entry per amendment: source, reason, tasks touched, criteria affected,
-  local or design.
+  local or design. A design entry also carries a **Rejected approach** field,
+  where the old approach and the reason it was dropped go. When `planner`
+  re-plans a section, it keeps the log and fills that field.
 - Under **Success Criteria**, an optional line for any cross-process message or
   write: its **delivery guarantee** (at-most-once, at-least-once, or exactly-once
   via key `<k>`).
@@ -226,12 +241,14 @@ This was considered and ruled out.
 ## 7. Not done, and open points
 
 - §4a–4e landed in the same branch as this note: `agents/orchestrator.md`
-  (Amendment Re-evaluation), `agents/planner.md`, `agents/critic.md`, and the
+  (Amendment Re-evaluation), `agents/planner.md`, `agents/critic.md`,
+  `agents/validator.md` (the explicit REJECT ground), and the
   `TestAmendmentReEvaluation` pins. The §5 benchmark has not been run.
-- **Cost.** The step adds one `validator` pass per amended plan, plus one scoped
-  `critic` pass per design amendment. That cost falls only on plans `critic`
-  already reviews (Mid-sized and larger, or flagged as sensitive), and is small
-  next to one cross-repo follow-up PR. It is not yet measured.
+- **Cost.** The step fires on any amendment, so it adds one `validator` pass per
+  amended plan. A plan with no `critic` run pays only that pass, unless the
+  amendment itself carries a sensitivity flag. A design amendment on a plan
+  `critic` already reviewed adds one scoped `critic` pass. That is small next to
+  one cross-repo follow-up PR. It is not yet measured.
 - **Local or design is a judgement call.** The patch-on-patch signal is a
   heuristic. P1 and P2 in §5 test it, and its wording may need tuning once
   measured.
