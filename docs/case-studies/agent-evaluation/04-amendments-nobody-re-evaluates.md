@@ -225,7 +225,9 @@ This was considered and ruled out.
 
 ## 7. Not done, and open points
 
-- No charter was changed. §4 is a follow-up PR in this repo.
+- §4a–4e landed in the same branch as this note: `agents/orchestrator.md`
+  (Amendment Re-evaluation), `agents/planner.md`, `agents/critic.md`, and the
+  `TestAmendmentReEvaluation` pins. The §5 benchmark has not been run.
 - **Cost.** The step adds one `validator` pass per amended plan, plus one scoped
   `critic` pass per design amendment. That cost falls only on plans `critic`
   already reviews (Mid-sized and larger, or flagged as sensitive), and is small
