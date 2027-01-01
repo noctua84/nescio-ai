@@ -106,7 +106,23 @@ Wave-based parallel execution plan
 
 ## Success Criteria
 How we know the entire plan is complete
+- Delivery guarantee (optional, for any cross-process message or write):
+  at-most-once | at-least-once | exactly-once via key `<k>`
+
+## Amendments
+Empty when the plan is first written. The orchestrator appends one entry per
+amendment folded in later (from `critic`, `validator`, the user, or a builder
+deviation):
+- **Source**: who or what raised it
+  **Reason**: why the plan changed
+  **Tasks touched**: task numbers
+  **Criteria affected**: success criteria or guarantees it bears on
+  **Class**: local | design
+  **Rejected approach**: (design class only) the old approach and why it was dropped
 ```
+
+When re-planning a section sent back by an amendment, keep the `## Amendments`
+log and fill that entry's **Rejected approach** field.
 
 ### Complexity Classification
 

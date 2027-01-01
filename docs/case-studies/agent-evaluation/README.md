@@ -8,6 +8,7 @@ tuned, gathered as raw material for articles. Each file stands on its own.
 | [01 — A stronger builder, or a better charter?](01-a-stronger-builder-or-a-better-charter.md) | Whether to add a Fable 5.2 builder tier. Two transcript measurements, a replay eval with hidden oracles, the charter fixes it led to, and the audit of those fixes. |
 | [02 — Checks that pass for the wrong reason](02-checks-that-pass-for-the-wrong-reason.md) | The lints and tests that grade charter text, and eight of them that were green for the wrong reason. |
 | [03 — The prompt was not the problem](03-the-prompt-was-not-the-problem.md) | Where subagent tokens actually go, three optimizations ruled out by measurement, and the one that cut starting context by 86%. |
+| [04 — Amendments nobody re-evaluates](04-amendments-nobody-re-evaluates.md) | A plan amendment (a resend with no idempotency key) broke the plan's own success criterion and was caught only after the build. Proposes an amendment re-evaluation step: does the plan still hold, patch or re-plan, has it drifted from intent. Includes benchmark cases. |
 | [Token consumption](token-consumption.md) | Corpus-wide token data: cache reads against output, context growth, per-agent profiles, and the transcript-counting trap. |
 | [Cost-effectiveness](cost-effectiveness.md) | List-price cost per agent and tier, routing over time, model migrations, levers that held and levers rejected, and what the evals cost. |
 

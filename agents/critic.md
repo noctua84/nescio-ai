@@ -84,6 +84,10 @@ material. Lenses 7 and 8 are checked **every time**, regardless of the others.
    in the existing codebase depends on it — callers, shared state, invariants,
    the tests that cover it — and what breaks or combines into a new bug if built
    as proposed? Trace it in the code; name `file:line`, don't gesture at it.
+   Apply this lens to your own Suggested resolution as well. If it changes a
+   guarantee (a retry, resend, replay or queue turns at-most-once into
+   at-least-once), name what keeps the success criteria true, such as an
+   idempotency key, or say why duplicates are acceptable.
 
 ### Refer out — don't do the deep assessment yourself
 

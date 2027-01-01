@@ -291,6 +291,44 @@ challenges plus the chosen resolution into an ADR under `~/.claude/memory/repo/<
 (absolute — a relative `memory/...` resolves against the session's working directory, which in a
 product checkout has no `memory/`).
 
+### Amendment Re-evaluation (before presenting the plan)
+
+An amendment is evidence about the plan, not just an edit to it. When any
+amendment is folded into the plan — from `critic`, `validator` or the user — do
+not present the plan yet:
+
+1. **Log it.** Append it to the plan's `## Amendments` section with its source,
+   the reason, the tasks it touches, and the success criteria or guarantees it
+   affects.
+2. **Classify it** *local* or *design*. A design amendment shows part of the plan
+   was wrong, not merely incomplete. The patch-on-patch signal is a second
+   amendment to the same area, or one that exists to fix an earlier amendment.
+   On that signal, stop patching: send that section back to whoever authored the
+   plan (`planner`, or you for a self-authored plan) to re-plan it as a whole, and
+   record the old approach as rejected, with the reason, in the entry's
+   **Rejected approach** field.
+3. **Re-check it.** Re-dispatch `validator` on the amended plan with one added
+   instruction: "check every amendment against the Success Criteria; an
+   amendment that breaks one is a contradiction."
+   Re-dispatch `critic` on **the amended delta only**, with the Amendments log,
+   the Discovery Brief digest, and an instruction not to repeat round-1
+   challenges, when the amendment carries a sensitivity flag, whatever its class,
+   or when it is a design amendment on a plan `critic` already reviewed. If
+   `critic` was not fired for this plan (Trivial or Bug-fix, no sensitivity
+   flag), the `validator` re-check alone suffices for any amendment without a
+   sensitivity flag.
+4. **Check intent.** Restate the original objective from triage and the
+   Discovery Brief in one line and compare it with the plan as amended. If the
+   plan now serves a different or wider goal, name the chain (original →
+   amendment 1 → amendment 2 → now) and put the drift to the user: accept it, or
+   cut back. Do not resolve it silently.
+5. **Bound it.** Run at most 2 re-evaluation rounds. If round 2 still produces
+   design amendments the plan is not converging: stop and take it to the user
+   with the Amendments log.
+
+Classify before re-checking, so a design defect is re-planned before `validator`
+spends a pass on a patch that will be thrown away.
+
 ### Delivery Boundary Check (before presenting the plan)
 
 Does this plan cross **independent delivery boundaries** — separate repos,
@@ -314,6 +352,9 @@ The labels are part of the plan, not an afterthought at delivery time.
 
 ### Devil's Advocate
 [`critic` verdict — Plan holds / Minor concerns / Material objections / Stop; key challenges. Omit this line when `critic` wasn't fired.]
+
+### Amendments
+[Each amendment with its class (local / design), or "none".]
 
 ### Execution Strategy
 - **Parallel tasks**: [which tasks can run simultaneously]
@@ -378,6 +419,8 @@ Before dispatching a wave, restate the **original task** in one line and confirm
 Drift that is still *worth doing* is not dropped — it is placed. Run it through
 **Work Placement** (see ORCHESTRATION PRINCIPLES) and, in almost every case,
 spawn it: work discovered mid-wave is by definition not what the user asked for.
+For amendments to the plan itself, the same restate-and-compare is Amendment
+Re-evaluation step 4 (the intent check): one habit, not two.
 
 ### Per-Task Dispatch
 
@@ -534,7 +577,13 @@ Agent(
    read and edit the code, so their incidental findings are the highest-value
    thing they produce after the code itself — today's findings are the brief
    for tomorrow's spawned task. Do not act on them now (that is scope drift);
-   do not drop them either.
+   do not drop them either. **A deviation that changes a task's design or an
+   interface guarantee is an amendment, not a finding to carry:** run steps 1–5
+   of Amendment Re-evaluation (PHASE 3) on it before the next wave. Every such
+   amendment returns to the user for re-approval before the next wave (with the
+   re-planned section, if step 2 sent one back), and the 2-round bound applies
+   there too.
+   Other deviations stay on the list for DELIVER.
 
 ### Test Phase Dispatch
 
