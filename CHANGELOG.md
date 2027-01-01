@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.14.0](https://github.com/noctua84/nescio-ai/compare/v1.13.0...v1.14.0) (2027-01-01)
+
+
+### Features
+
+* add ui-auditor (zeuxis) UI QA agent and VERIFY Step 2a ([#309](https://github.com/noctua84/nescio-ai/issues/309)) ([046e3dc](https://github.com/noctua84/nescio-ai/commit/046e3dcf65e6ceff21e3ab6aa63b85b5007ea796))
+* re-evaluate plans after every amendment ([#312](https://github.com/noctua84/nescio-ai/issues/312)) ([1637610](https://github.com/noctua84/nescio-ai/commit/163761000540ef7cd9f270210f08ac36f3c9498c))
+
+
+### Bug Fixes
+
+* carry LF line-ending policy into synced instances ([#311](https://github.com/noctua84/nescio-ai/issues/311)) ([e67c6a2](https://github.com/noctua84/nescio-ai/commit/e67c6a2a49816cd97d6864fc22d73d71626dbd5b))
+* **readiness:** refresh dates without changing CRLF line endings ([#308](https://github.com/noctua84/nescio-ai/issues/308)) ([0b0f728](https://github.com/noctua84/nescio-ai/commit/0b0f728a7db66ae6dea8094c62ba89e5b3e0f663))
+
 ## [1.13.0](https://github.com/noctua84/nescio-ai/compare/v1.12.0...v1.13.0) (2026-12-26)
 
 
